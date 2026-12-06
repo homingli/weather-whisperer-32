@@ -106,9 +106,10 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/): each
   refresh) with the previous download before checking the network, so the
   displayed nowcast ran roughly one refresh cycle (~15 min) behind the
   observatory's latest file and a refresh click needed a second click to
-  catch up. The rain map now always downloads from the source when
-  online; offline it keeps the last grid with the existing
-  "couldn't refresh" notice.
+  catch up. The rain map now downloads straight from the source whenever
+  it decides to fetch (a refresh click, or a scheduled refresh where the
+  observatory has published a newer file); offline it keeps the last grid
+  with the existing "couldn't refresh" notice.
 - **HK daily wind no longer shows 0 km/h.** The HKO daily forecast does
   not publish wind, so the parser seeds `windSpeedMax: 0` placeholders;
   the Open-Meteo merge only backfilled sunrise/sunset, so the 0 leaked

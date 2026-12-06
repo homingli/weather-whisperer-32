@@ -43,6 +43,22 @@ const swRouteChunks = config
 // nowcast bytes in a SW cache.
 const NOWCAST_MARKERS = ['/api/nowcast', 'Gridded_rainfall_nowcast'];
 
+// The only routes the SW config may declare, identified by a substring of
+// their urlPattern that survives backslash-stripping. Literal-marker scans
+// alone are evadable: a broad pattern like /\/api\/.*/i SW-caches the
+// nowcast GET without ever containing its path. The whitelist closes that
+// hole — a new route must be added here, forcing a conscious check that it
+// cannot match the nowcast GET before it can ship.
+const KNOWN_ROUTE_MARKERS = [
+  'open-meteo.com', // api-cache (Open-Meteo, geocoding)
+  'data.weather.gov.hk', // api-cache (direct HKO fetches)
+  'nominatim.openstreetmap.org', // api-cache (geocoding search)
+  'geo.weather.gc.ca', // msc-tile-cache (MSC GeoMet WMS tiles)
+  'basemaps.cartocdn.com', // carto-basemap-cache (basemap tiles)
+  '/hko-data/', // hko-proxy-cache (legacy HKO proxy path)
+  '/aqhi-rss/', // aqhi-proxy-cache (EPD AQHI RSS)
+];
+
 describe('service worker routes', () => {
   it('vite.config.ts declares runtimeCaching routes (sanity: the scan sees them)', () => {
     expect(swRouteChunks.length).toBeGreaterThanOrEqual(4);
@@ -54,6 +70,16 @@ describe('service worker routes', () => {
       for (const marker of NOWCAST_MARKERS) {
         expect(chunk, `a runtimeCaching route references ${marker} — SW-cached nowcast data is one fetch cycle stale by design (see vite.config.ts comment)`).not.toContain(marker);
       }
+    }
+  });
+
+  it('declares only known nowcast-safe routes (no broad evasive patterns)', () => {
+    for (const chunk of swRouteChunks) {
+      const known = KNOWN_ROUTE_MARKERS.some((marker) => chunk.includes(marker));
+      expect(
+        known,
+        `unrecognized runtimeCaching route (starts: ${chunk.trimStart().slice(0, 60)}…) — a broad urlPattern can match the nowcast GET without naming it. Add the route's marker to KNOWN_ROUTE_MARKERS only after verifying it cannot match the nowcast GET; never SW-cache a nowcast (see vite.config.ts anchor comment)`,
+      ).toBe(true);
     }
   });
 });
