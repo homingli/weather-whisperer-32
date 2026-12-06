@@ -15,10 +15,14 @@ import { join } from 'node:path';
  *
  * A nowcast is useless when stale. This test locks that decision by
  * scanning the workbox runtimeCaching entries in vite.config.ts: no route
- * may match the same-origin nowcast endpoint or the HKO source file behind
- * it. (Text-scan rather than importing the config because the import chain
- * pulls in every Vite plugin; the runtimeCaching entries are declarative
- * text, so the scan is exact for the property that matters.)
+ * may match the same-origin nowcast GET, routes are whitelisted so broad
+ * evasive patterns fail, and the one whitelisted clause that also covers
+ * the HKO origin domain (api-cache) must stay NetworkFirst — its
+ * cross-origin overlap with the raw CSV is dormant today, and NetworkFirst
+ * keeps it fresh-even-if-awakened. (Text-scan rather than importing the
+ * config because the import chain pulls in every Vite plugin; the
+ * runtimeCaching entries are declarative text, so the scan is exact for
+ * the property that matters.)
  */
 
 // Resolve from the repo root — the vmThreads pool gives import.meta.url a
@@ -81,5 +85,17 @@ describe('service worker routes', () => {
         `unrecognized runtimeCaching route (starts: ${chunk.trimStart().slice(0, 60)}…) — a broad urlPattern can match the nowcast GET without naming it. Add the route's marker to KNOWN_ROUTE_MARKERS only after verifying it cannot match the nowcast GET; never SW-cache a nowcast (see vite.config.ts anchor comment)`,
       ).toBe(true);
     }
+  });
+
+  it('keeps the HKO-origin api-cache clause network-first (dormant nowcast overlap)', () => {
+    // The api-cache route whitelists HKO's origin domain, which also hosts
+    // the raw nowcast CSV — a match the same-origin invariant above cannot
+    // see (the web app only fetches the same-origin endpoint, and native
+    // builds run no SW, so the overlap is dormant). Should anything ever
+    // fetch the CSV cross-origin, the clause MUST stay NetworkFirst so a
+    // cached copy is only used when the network itself fails.
+    const apiCacheChunk = swRouteChunks.find((chunk) => chunk.includes('data.weather.gov.hk'));
+    expect(apiCacheChunk, 'api-cache route (HKO origin marker) must stay declared').toBeDefined();
+    expect(apiCacheChunk).toContain("'NetworkFirst'");
   });
 });

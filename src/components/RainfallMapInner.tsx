@@ -68,6 +68,12 @@ type ProgressCallback = (received: number, total: number | null) => void;
 const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 const NOWCAST_CSV_URL = `${API_BASE}/api/nowcast?mode=full`;
 
+// Append a one-off cache-busting param regardless of whether the base URL
+// carries a query string — NOWCAST_CSV_URL always does today (`?mode=full`),
+// but the cache-miss guarantee must not silently break if that ever changes.
+const withOneOffParam = (url: string, param: string): string =>
+  `${url}${url.includes('?') ? '&' : '?'}${param}=${Date.now()}`;
+
 /** Query cache key, hoisted so queryFn's freshness probe can read the
  * previous result through queryClient.getQueryData. */
 const NOWCAST_QUERY_KEY = ['hkoGriddedRainfallNowcast'] as const;
@@ -222,8 +228,10 @@ async function fetchNowcastLastModified(signal: AbortSignal): Promise<number | n
     // make the freshness gate in queryFn treat the file as unchanged and
     // skip the download — a silent refresh no-op for up to one CDN TTL
     // after each HKO publish.
-    const probeUrl = `${NOWCAST_CSV_URL}&probe=${Date.now()}`;
-    const res = await fetch(probeUrl, { method: 'HEAD', signal: controller.signal });
+    const res = await fetch(withOneOffParam(NOWCAST_CSV_URL, 'probe'), {
+      method: 'HEAD',
+      signal: controller.signal,
+    });
     if (!res.ok) return null;
     const lm = res.headers.get('last-modified');
     if (!lm) return null;
