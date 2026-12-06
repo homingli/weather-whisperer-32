@@ -116,10 +116,9 @@ const fetchRainfallNowcast = async (
 
   try {
     // bustCaches (set by queryFn whenever the probe didn't confirm the file
-    // unchanged) appends a one-off param: a URL the browser HTTP cache and
-    // the Vercel edge have never seen is a guaranteed miss in both, so the
-    // download is HKO's live body. Web path only — the native branch below
-    // fetches HKO directly through the native HTTP stack.
+    // unchanged) appends a one-off param: a URL the HTTP caches in front of
+    // this fetch (browser HTTP cache, Vercel edge) have never seen is a
+    // guaranteed miss in both, so the download is HKO's live body.
     const url = bustCaches ? `${NOWCAST_CSV_URL}&bust=${Date.now()}` : NOWCAST_CSV_URL;
     const response = await fetch(url, {
       signal: controller.signal,
@@ -349,12 +348,18 @@ export default function RainfallMapInner({
       // background refresh always lines up with cache invalidation. Uses
       // dataUpdatedAt (set by initialDataUpdatedAt below for cache hits) as
       // the anchor so the cache TTL and the refetch cadence stay in sync.
-      // A non-positive value here just means "refetch now" — React Query
-      // treats it as 0, which is exactly what we want for an already-
-      // expired cache.
       const cachedAt = query.state.dataUpdatedAt;
       if (!cachedAt) return TIMING.NOWCAST_CACHE_TTL_MS;
-      return cachedAt + TIMING.NOWCAST_CACHE_TTL_MS - Date.now();
+      // Floor at the failure-retry cadence: after a failed cycle the raw
+      // delta goes negative, and query-core's isValidTimeout (>= 0) treats
+      // a negative interval as "no timer" — the auto-refresh would
+      // silently die for the session on the first failed fetch. Visible
+      // now that the SW no longer masks GET failures. Mirrors
+      // useNowcastAutoLoad.
+      return Math.max(
+        cachedAt + TIMING.NOWCAST_CACHE_TTL_MS - Date.now(),
+        TIMING.REFETCH_ON_FAILURE_MS,
+      );
     },
     initialData: cachedResult ?? undefined,
     initialDataUpdatedAt: cachedResult ? Date.now() : 0,
