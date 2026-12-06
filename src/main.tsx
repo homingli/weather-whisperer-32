@@ -19,6 +19,14 @@ import { initSwObservability } from "@/lib/sw-observability";
 // missing /sw.js) are reported even when the app itself renders fine.
 initSwObservability();
 
+// One-off cache cleanup: the SW route that wrote the 'nowcast-full-cache'
+// bucket (StaleWhileRevalidate on the nowcast GET — it answered the refresh
+// button with one-cycle-stale data) was removed from vite.config.ts.
+// Workbox never deletes a removed route's bucket, so drop it once here;
+// deleting a non-existent cache is a no-op. Remove this block after a few
+// release cycles.
+if (typeof caches !== 'undefined') void caches.delete('nowcast-full-cache');
+
 createRoot(document.getElementById("root")!).render(
   <>
     <Analytics />

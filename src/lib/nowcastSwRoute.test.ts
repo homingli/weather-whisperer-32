@@ -28,8 +28,15 @@ const config = readFileSync(join(process.cwd(), 'vite.config.ts'), 'utf8');
 // Each runtimeCaching entry starts at its `urlPattern:`; splitting on that
 // marker makes every chunk after the first exactly one route object (the
 // next urlPattern ends it). Chunk 0 is everything before the first route —
-// dev proxy block, manifest, etc. — and is not a SW route.
-const swRouteChunks = config.split('urlPattern:').slice(1);
+// dev proxy block, manifest, etc. — and is not a SW route. Backslashes are
+// stripped before matching because every route in this file declares its
+// pattern as a regex literal (`urlPattern: /\/hko-data\/.*/i`) — the
+// escapes would otherwise hide a re-added `\/api\/nowcast` route from the
+// plain substring check.
+const swRouteChunks = config
+  .split('urlPattern:')
+  .slice(1)
+  .map((chunk) => chunk.replace(/\\/g, ''));
 
 // The same-origin endpoint the web app fetches, and the HKO file the dev
 // proxy / native builds target — either appearing in a route would put

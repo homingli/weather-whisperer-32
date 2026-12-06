@@ -193,8 +193,10 @@ const fetchRainfallNowcast = async (
  * then falls through to the full GET. A query-cancellation abort propagates
  * so React Query sees the cancellation instead of a pointless full GET.
  *
- * The workbox SW caches only the GET (mode=full entry below); HEAD requests
- * pass straight through to the network. Native builds run no SW at all.
+ * No service-worker route touches this endpoint (caching a nowcast made
+ * the refresh button serve one-cycle-stale data — see vite.config.ts), so
+ * probe and GET both always reach the network on web. Native builds run no
+ * SW at all.
  */
 async function fetchNowcastLastModified(signal: AbortSignal): Promise<number | null> {
   // Bound the probe with the same stall budget as the GET: a HEAD that never
