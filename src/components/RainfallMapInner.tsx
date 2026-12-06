@@ -73,6 +73,7 @@ const NOWCAST_CSV_URL = `${API_BASE}/api/nowcast?mode=full`;
 const NOWCAST_QUERY_KEY = ['hkoGriddedRainfallNowcast'] as const;
 
 const fetchRainfallNowcast = async (
+  bustCaches: boolean,
   onProgress?: ProgressCallback,
   externalSignal?: AbortSignal,
 ): Promise<NowcastResult> => {
@@ -114,7 +115,13 @@ const fetchRainfallNowcast = async (
   })();
 
   try {
-    const response = await fetch(NOWCAST_CSV_URL, {
+    // bustCaches (set by queryFn when the HEAD probe proved the file
+    // changed) appends a one-off param: a URL the browser HTTP cache and
+    // the Vercel edge have never seen is a guaranteed miss in both, so the
+    // download is HKO's live body. Native ignores it — no HTTP caches in
+    // play there.
+    const url = bustCaches ? `${NOWCAST_CSV_URL}&bust=${Date.now()}` : NOWCAST_CSV_URL;
+    const response = await fetch(url, {
       signal: controller.signal,
     });
     if (!response.ok) throw new Error('Failed to fetch gridded rainfall nowcast');
@@ -297,6 +304,7 @@ export default function RainfallMapInner({
       // Covers both the 15-min background refetch and a cache-hit mount
       // whose localStorage TTL has lapsed. touchNowcastCache restarts the
       // localStorage TTL so the next mount keeps hitting the cache too.
+      let bustCaches = false;
       const prev = queryClient.getQueryData<NowcastResult>(NOWCAST_QUERY_KEY);
       if (prev && prev.lastModified > 0) {
         const remote = await fetchNowcastLastModified(signal);
@@ -304,8 +312,18 @@ export default function RainfallMapInner({
           touchNowcastCache();
           return prev;
         }
+        // The probe reached the server and the file HAS changed: the coming
+        // download must be HKO's new body, so bust every HTTP cache on the
+        // path. The function's `stale-while-revalidate=600` otherwise lets
+        // Chrome (and, within s-maxage=300, the Vercel edge) answer with the
+        // PREVIOUS body while revalidating — the refresh button would need
+        // two clicks again, just at reduced scale. A one-off query param is
+        // a guaranteed miss in both caches; it applies only on this
+        // decided-download path, so ambient loads keep the CDN's shielding
+        // of HKO.
+        bustCaches = remote !== null;
       }
-      return await fetchRainfallNowcast((received, total) => {
+      return await fetchRainfallNowcast(bustCaches, (received, total) => {
         if (total !== null && total > 0) {
           setDownloadProgress(Math.round((received / total) * 100));
           setBytesReceived(null);
