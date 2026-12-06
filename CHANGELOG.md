@@ -101,6 +101,14 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/): each
   drops the wind clause to match what is shown.
 
 ### Fixed
+- **"Refresh gridded nowcast" now fetches live data.** The app's offline
+  cache answered the rain map's refresh (and its 15-min background
+  refresh) with the previous download before checking the network, so the
+  displayed nowcast ran roughly one refresh cycle (~15 min) behind the
+  observatory's latest file and a refresh click needed a second click to
+  catch up. The rain map now always downloads from the source when
+  online; offline it keeps the last grid with the existing
+  "couldn't refresh" notice.
 - **HK daily wind no longer shows 0 km/h.** The HKO daily forecast does
   not publish wind, so the parser seeds `windSpeedMax: 0` placeholders;
   the Open-Meteo merge only backfilled sunrise/sunset, so the 0 leaked

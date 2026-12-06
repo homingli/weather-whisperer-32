@@ -185,35 +185,19 @@ export default defineConfig(({ mode }) => {
               }
             },
           },
-          // Rain map nowcast via the /api/nowcast function (mode=full only —
-          // the banner's per-location crop GETs must stay network-fresh, so
-          // this matcher checks the query, not just the path; workbox tests
-          // same-origin patterns against the pathname, which drops the query
-          // string). StaleWhileRevalidate keeps the map's offline story: the
-          // cached grid paints instantly while a fresh copy revalidates.
-          // Sparse rows keep each entry small (the raw 2.7 MB file this
-          // replaces in prod is long gone from this rule's reach). The 30-min
-          // cap matches NOWCAST_REFETCH_INTERVAL_MS, mirroring
-          // hko-proxy-cache. HEAD freshness probes are not intercepted —
-          // workbox routes GET only — so probes always reach the network.
-          {
-            urlPattern: ({ url, request }: { url: URL; request: Request }) =>
-              request.method === 'GET' &&
-              url.pathname === '/api/nowcast' &&
-              url.searchParams.get('mode') === 'full',
-            handler: 'StaleWhileRevalidate',
-            options: {
-              cacheName: 'nowcast-full-cache',
-              expiration: {
-                maxEntries: 20,
-                maxAgeSeconds: 30 * 60, // 30 min, matches NOWCAST_REFETCH_INTERVAL_MS
-                purgeOnQuotaError: true,
-              },
-              cacheableResponse: {
-                statuses: [0, 200]
-              }
-            },
-          },
+          // Deliberately NO service-worker route for the rain map's nowcast
+          // GET (same-origin nowcast endpoint, mode=full). A
+          // StaleWhileRevalidate route here answered the page from cache and
+          // only revalidated for the NEXT request, so every app fetch — the
+          // "Refresh gridded nowcast" button and the 15-min background
+          // refetch alike — showed data one fetch cycle (~15 min) behind
+          // HKO, and needed two refresh clicks to catch up. Freshness is
+          // owned by the client instead: HEAD probe skips the download when
+          // the file is unchanged (RainfallMapInner), localStorage
+          // initialData (nowcastCache) paints the grid instantly on cold
+          // mounts, and an offline GET fails into the map's stale-data pill
+          // / error overlay. A nowcast is useless when stale — never cache
+          // it. Locked by src/lib/nowcastSwRoute.test.ts.
           // EPD AQHI RSS via the same-origin proxy (dev Vite proxy / prod
           // Vercel rewrite). The feed refreshes hourly, so NetworkFirst with
           // a 1h cap: fresh when online, last-known reading offline.
