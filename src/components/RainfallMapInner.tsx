@@ -115,11 +115,11 @@ const fetchRainfallNowcast = async (
   })();
 
   try {
-    // bustCaches (set by queryFn when the HEAD probe proved the file
-    // changed) appends a one-off param: a URL the browser HTTP cache and
+    // bustCaches (set by queryFn whenever the probe didn't confirm the file
+    // unchanged) appends a one-off param: a URL the browser HTTP cache and
     // the Vercel edge have never seen is a guaranteed miss in both, so the
-    // download is HKO's live body. Native ignores it — no HTTP caches in
-    // play there.
+    // download is HKO's live body. Web path only — the native branch below
+    // fetches HKO directly through the native HTTP stack.
     const url = bustCaches ? `${NOWCAST_CSV_URL}&bust=${Date.now()}` : NOWCAST_CSV_URL;
     const response = await fetch(url, {
       signal: controller.signal,
@@ -201,9 +201,9 @@ const fetchRainfallNowcast = async (
  * so React Query sees the cancellation instead of a pointless full GET.
  *
  * No service-worker route touches this endpoint (caching a nowcast made
- * the refresh button serve one-cycle-stale data — see vite.config.ts), so
- * probe and GET both always reach the network on web. Native builds run no
- * SW at all.
+ * the refresh button serve one-cycle-stale data — see vite.config.ts), and
+ * the probe URL carries a one-off param so no HTTP cache can answer it
+ * with a stale Last-Modified. Native builds run no SW at all.
  */
 async function fetchNowcastLastModified(signal: AbortSignal): Promise<number | null> {
   // Bound the probe with the same stall budget as the GET: a HEAD that never
@@ -217,7 +217,14 @@ async function fetchNowcastLastModified(signal: AbortSignal): Promise<number | n
   if (signal.aborted) controller.abort(signal.reason);
   else signal.addEventListener('abort', onOuterAbort);
   try {
-    const res = await fetch(NOWCAST_CSV_URL, { method: 'HEAD', signal: controller.signal });
+    // One-off param: a URL no HTTP cache (browser or Vercel edge) has ever
+    // seen is a guaranteed miss in both, so the probe always carries live
+    // HKO headers. A stale edge probe answering the OLD Last-Modified would
+    // make the freshness gate in queryFn treat the file as unchanged and
+    // skip the download — a silent refresh no-op for up to one CDN TTL
+    // after each HKO publish.
+    const probeUrl = `${NOWCAST_CSV_URL}&probe=${Date.now()}`;
+    const res = await fetch(probeUrl, { method: 'HEAD', signal: controller.signal });
     if (!res.ok) return null;
     const lm = res.headers.get('last-modified');
     if (!lm) return null;
@@ -312,16 +319,16 @@ export default function RainfallMapInner({
           touchNowcastCache();
           return prev;
         }
-        // The probe reached the server and the file HAS changed: the coming
-        // download must be HKO's new body, so bust every HTTP cache on the
-        // path. The function's `stale-while-revalidate=600` otherwise lets
-        // Chrome (and, within s-maxage=300, the Vercel edge) answer with the
-        // PREVIOUS body while revalidating — the refresh button would need
-        // two clicks again, just at reduced scale. A one-off query param is
-        // a guaranteed miss in both caches; it applies only on this
-        // decided-download path, so ambient loads keep the CDN's shielding
-        // of HKO.
-        bustCaches = remote !== null;
+        // The probe confirmed a change — OR it failed and freshness is
+        // unknown. Either way no cached copy can be trusted, so bust every
+        // HTTP cache on the path: the function's `stale-while-revalidate=
+        // 600` otherwise lets Chrome (and, within s-maxage=300, the Vercel
+        // edge) answer with the PREVIOUS body while revalidating, and a
+        // probe outage would then report stale data as a successful
+        // refresh. A one-off query param is a guaranteed miss in both
+        // caches; it applies only on this decided-download path, so
+        // ambient loads keep the CDN's shielding of HKO.
+        bustCaches = true;
       }
       return await fetchRainfallNowcast(bustCaches, (received, total) => {
         if (total !== null && total > 0) {
