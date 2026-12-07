@@ -1,0 +1,189 @@
+// Tests for the rain map's freshness gate in the queryFn: the HEAD probe
+// carries a one-off param (no HTTP cache can answer it with a stale
+// Last-Modified), a probe-confirmed change or probe failure busts browser +
+// edge caches on the download GET, a probe-confirmed unchanged file skips
+// the download entirely (HML-43), and an ambient cold start (no previous
+// data) uses the plain URL so the CDN's HKO shielding stays intact.
+//
+// MapLibreMap is stubbed (jsdom has no WebGL canvas); the assertions are on
+// the fetch calls the queryFn makes, not on painted tiles.
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { LanguageProvider } from '@/contexts/LanguageProvider';
+import { ThemeProvider } from '@/contexts/ThemeProvider';
+import RainfallMapInner from './RainfallMapInner';
+import { parseRainfallCSVText, buildRainGrid, type RainGrid } from '@/lib/rainfallGrid';
+
+vi.mock('./MapLibreMap', () => ({
+  MapLibreMap: () => <div data-testid="maplibre-stub" />,
+}));
+
+const HEADER = 'UpdateTime,EndTime,Latitude,Longitude,Value_mm';
+
+function row(lat: number, lon: number, value: number, endTime = '202609171600'): string {
+  return `202609171530,${endTime},${lat.toFixed(3)},${lon.toFixed(3)},${value.toFixed(2)}`;
+}
+
+/** Small valid payload: 1 step, 2 wet cells → buildRainGrid succeeds. */
+function wetCsv(updateTimeField = '202609171530', endTime = '202609171600'): string {
+  return [
+    HEADER,
+    `${updateTimeField},${endTime},22.300,114.200,1.50`,
+    `${updateTimeField},${endTime},22.318,114.220,2.00`,
+  ].join('\n');
+}
+
+function gridFrom(csv: string): RainGrid {
+  const grid = buildRainGrid(parseRainfallCSVText(csv).rows);
+  if (!grid) throw new Error('fixture CSV must build a grid');
+  return grid;
+}
+
+// HKO Last-Modified headers; the gate compares parsed timestamps.
+const LM_OLD_HEADER = 'Wed, 16 Sep 2026 08:00:00 GMT';
+const LM_OLD = Date.parse(LM_OLD_HEADER);
+const LM_NEW_HEADER = 'Thu, 17 Sep 2026 08:00:00 GMT';
+
+/** Prev query result seeded 16 min ago — past the 15-min staleTime so the
+ *  mount refetch (and its freshness gate) actually runs. */
+function seedPrev(queryClient: QueryClient) {
+  queryClient.setQueryData(
+    ['hkoGriddedRainfallNowcast'],
+    { grid: gridFrom(wetCsv()), updateTime: '2026-09-17 15:30', lastModified: LM_OLD },
+    { updatedAt: Date.now() - 16 * 60 * 1000 },
+  );
+}
+
+describe('RainfallMapInner freshness gate', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const realFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        throw new Error('HEAD response not configured for this test');
+      }
+      return new Response(wetCsv('202609171730'), {
+        status: 200,
+        headers: { 'Last-Modified': LM_NEW_HEADER, 'Content-Type': 'text/csv' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    globalThis.fetch = realFetch;
+  });
+
+  function renderMap(queryClient: QueryClient) {
+    return render(
+      <ThemeProvider>
+        <LanguageProvider>
+          <QueryClientProvider client={queryClient}>
+            <RainfallMapInner initialNowcast={null} />
+          </QueryClientProvider>
+        </LanguageProvider>
+      </ThemeProvider>,
+    );
+  }
+
+  it('probe sees a changed file → GET carries the bust param and adopts the new body', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    seedPrev(queryClient);
+    fetchMock.mockImplementation(async (_url, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        return new Response(null, { status: 200, headers: { 'Last-Modified': LM_NEW_HEADER } });
+      }
+      return new Response(wetCsv('202609171730'), {
+        status: 200,
+        headers: { 'Last-Modified': LM_NEW_HEADER, 'Content-Type': 'text/csv' },
+      });
+    });
+
+    renderMap(queryClient);
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const [headUrl, headInit] = fetchMock.mock.calls[0];
+    const [getUrl] = fetchMock.mock.calls[1];
+    expect(headInit?.method).toBe('HEAD');
+    expect(String(headUrl)).toContain('probe=');
+    // The probe proved the file changed: the download must be a cache miss.
+    expect(String(getUrl)).toContain('bust=');
+    // The new body settles into the query.
+    await vi.waitFor(() =>
+      expect(queryClient.getQueryData(['hkoGriddedRainfallNowcast'])).toMatchObject({
+        updateTime: '2026-09-17 17:30',
+      }),
+    );
+  });
+
+  it('probe confirms unchanged → no download at all', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    seedPrev(queryClient);
+    fetchMock.mockImplementation(async (_url, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        return new Response(null, { status: 200, headers: { 'Last-Modified': LM_OLD_HEADER } });
+      }
+      throw new Error('GET must not run when the probe says unchanged');
+    });
+
+    renderMap(queryClient);
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [headUrl, headInit] = fetchMock.mock.calls[0];
+    expect(headInit?.method).toBe('HEAD');
+    expect(String(headUrl)).toContain('probe=');
+    expect(queryClient.getQueryData(['hkoGriddedRainfallNowcast'])).toMatchObject({
+      lastModified: LM_OLD,
+    });
+  });
+
+  it('probe fails (HEAD outage) → GET still busts instead of trusting caches', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    seedPrev(queryClient);
+    fetchMock.mockImplementation(async (_url, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        return new Response(null, { status: 503 });
+      }
+      return new Response(wetCsv('202609171730'), {
+        status: 200,
+        headers: { 'Last-Modified': LM_NEW_HEADER, 'Content-Type': 'text/csv' },
+      });
+    });
+
+    renderMap(queryClient);
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const [headUrl, headInit] = fetchMock.mock.calls[0];
+    const [getUrl] = fetchMock.mock.calls[1];
+    expect(headInit?.method).toBe('HEAD');
+    expect(String(headUrl)).toContain('probe=');
+    // Freshness unknown → no cached copy may be trusted.
+    expect(String(getUrl)).toContain('bust=');
+  });
+
+  it('cold start (no previous data) → plain GET, no probe, no bust', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    renderMap(queryClient);
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [firstUrl, firstInit] = fetchMock.mock.calls[0];
+    expect(firstInit?.method).toBeUndefined(); // default GET
+    expect(String(firstUrl)).not.toContain('probe=');
+    expect(String(firstUrl)).not.toContain('bust=');
+  });
+});
