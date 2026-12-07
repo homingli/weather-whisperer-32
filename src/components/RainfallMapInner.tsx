@@ -68,11 +68,18 @@ type ProgressCallback = (received: number, total: number | null) => void;
 const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 const NOWCAST_CSV_URL = `${API_BASE}/api/nowcast?mode=full`;
 
+// Append a one-off cache-busting param regardless of whether the base URL
+// carries a query string — NOWCAST_CSV_URL always does today (`?mode=full`),
+// but the cache-miss guarantee must not silently break if that ever changes.
+const withOneOffParam = (url: string, param: string): string =>
+  `${url}${url.includes('?') ? '&' : '?'}${param}=${Date.now()}`;
+
 /** Query cache key, hoisted so queryFn's freshness probe can read the
  * previous result through queryClient.getQueryData. */
 const NOWCAST_QUERY_KEY = ['hkoGriddedRainfallNowcast'] as const;
 
 const fetchRainfallNowcast = async (
+  bustCaches: boolean,
   onProgress?: ProgressCallback,
   externalSignal?: AbortSignal,
 ): Promise<NowcastResult> => {
@@ -114,7 +121,12 @@ const fetchRainfallNowcast = async (
   })();
 
   try {
-    const response = await fetch(NOWCAST_CSV_URL, {
+    // bustCaches (set by queryFn whenever the probe didn't confirm the file
+    // unchanged) appends a one-off param: a URL the HTTP caches in front of
+    // this fetch (browser HTTP cache, Vercel edge) have never seen is a
+    // guaranteed miss in both, so the download is HKO's live body.
+    const url = bustCaches ? `${NOWCAST_CSV_URL}&bust=${Date.now()}` : NOWCAST_CSV_URL;
+    const response = await fetch(url, {
       signal: controller.signal,
     });
     if (!response.ok) throw new Error('Failed to fetch gridded rainfall nowcast');
@@ -193,8 +205,10 @@ const fetchRainfallNowcast = async (
  * then falls through to the full GET. A query-cancellation abort propagates
  * so React Query sees the cancellation instead of a pointless full GET.
  *
- * The workbox SW caches only the GET (mode=full entry below); HEAD requests
- * pass straight through to the network. Native builds run no SW at all.
+ * No service-worker route touches this endpoint (caching a nowcast made
+ * the refresh button serve one-cycle-stale data — see vite.config.ts), and
+ * the probe URL carries a one-off param so no HTTP cache can answer it
+ * with a stale Last-Modified. Native builds run no SW at all.
  */
 async function fetchNowcastLastModified(signal: AbortSignal): Promise<number | null> {
   // Bound the probe with the same stall budget as the GET: a HEAD that never
@@ -208,7 +222,16 @@ async function fetchNowcastLastModified(signal: AbortSignal): Promise<number | n
   if (signal.aborted) controller.abort(signal.reason);
   else signal.addEventListener('abort', onOuterAbort);
   try {
-    const res = await fetch(NOWCAST_CSV_URL, { method: 'HEAD', signal: controller.signal });
+    // One-off param: a URL no HTTP cache (browser or Vercel edge) has ever
+    // seen is a guaranteed miss in both, so the probe always carries live
+    // HKO headers. A stale edge probe answering the OLD Last-Modified would
+    // make the freshness gate in queryFn treat the file as unchanged and
+    // skip the download — a silent refresh no-op for up to one CDN TTL
+    // after each HKO publish.
+    const res = await fetch(withOneOffParam(NOWCAST_CSV_URL, 'probe'), {
+      method: 'HEAD',
+      signal: controller.signal,
+    });
     if (!res.ok) return null;
     const lm = res.headers.get('last-modified');
     if (!lm) return null;
@@ -295,6 +318,7 @@ export default function RainfallMapInner({
       // Covers both the 15-min background refetch and a cache-hit mount
       // whose localStorage TTL has lapsed. touchNowcastCache restarts the
       // localStorage TTL so the next mount keeps hitting the cache too.
+      let bustCaches = false;
       const prev = queryClient.getQueryData<NowcastResult>(NOWCAST_QUERY_KEY);
       if (prev && prev.lastModified > 0) {
         const remote = await fetchNowcastLastModified(signal);
@@ -302,8 +326,18 @@ export default function RainfallMapInner({
           touchNowcastCache();
           return prev;
         }
+        // The probe confirmed a change — OR it failed and freshness is
+        // unknown. Either way no cached copy can be trusted, so bust every
+        // HTTP cache on the path: the function's `stale-while-revalidate=
+        // 600` otherwise lets Chrome (and, within s-maxage=300, the Vercel
+        // edge) answer with the PREVIOUS body while revalidating, and a
+        // probe outage would then report stale data as a successful
+        // refresh. A one-off query param is a guaranteed miss in both
+        // caches; it applies only on this decided-download path, so
+        // ambient loads keep the CDN's shielding of HKO.
+        bustCaches = true;
       }
-      return await fetchRainfallNowcast((received, total) => {
+      return await fetchRainfallNowcast(bustCaches, (received, total) => {
         if (total !== null && total > 0) {
           setDownloadProgress(Math.round((received / total) * 100));
           setBytesReceived(null);
@@ -322,12 +356,18 @@ export default function RainfallMapInner({
       // background refresh always lines up with cache invalidation. Uses
       // dataUpdatedAt (set by initialDataUpdatedAt below for cache hits) as
       // the anchor so the cache TTL and the refetch cadence stay in sync.
-      // A non-positive value here just means "refetch now" — React Query
-      // treats it as 0, which is exactly what we want for an already-
-      // expired cache.
       const cachedAt = query.state.dataUpdatedAt;
       if (!cachedAt) return TIMING.NOWCAST_CACHE_TTL_MS;
-      return cachedAt + TIMING.NOWCAST_CACHE_TTL_MS - Date.now();
+      // Floor at the failure-retry cadence: after a failed cycle the raw
+      // delta goes negative, and query-core's isValidTimeout (>= 0) treats
+      // a negative interval as "no timer" — the auto-refresh would
+      // silently die for the session on the first failed fetch. Visible
+      // now that the SW no longer masks GET failures. Mirrors
+      // useNowcastAutoLoad.
+      return Math.max(
+        cachedAt + TIMING.NOWCAST_CACHE_TTL_MS - Date.now(),
+        TIMING.REFETCH_ON_FAILURE_MS,
+      );
     },
     initialData: cachedResult ?? undefined,
     initialDataUpdatedAt: cachedResult ? Date.now() : 0,
