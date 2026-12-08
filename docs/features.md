@@ -3,14 +3,14 @@
 ## Current weather
 
 The hero section displays:
-- **Location and time.** City name and local time formatted for that timezone
-- **Icon.** Large weather icon for current conditions
+- **Location and time.** City name and local time formatted for that timezone (`HH:MM` via `LocalClock`)
+- **Icon.** Large weather icon for current conditions (HKO icon taxonomy in HK when both sources are live, else WMO)
 - **Temperature.** Current apparent temperature with a "feels like" label
-- **Temperature caption.** Today's low and high (low first, left to right) with a 3-hour trend indicator (up/down/flat)
-- **Condition.** Current precipitation and humidity data
+- **Temperature caption.** Actual temperature (`Now 28°`), today's low and high (low first, left to right), and a 3-hour trend indicator
+- **Condition.** Current observed district rainfall (HKO in HK, else Open-Meteo), precipitation bar, and humidity data
 - **Umbrella indicator.** Whether an umbrella is recommended, based on current rain or upcoming precipitation
-- **Sun-cycle strip.** Day/night progress bar; next sunset during the day, next sunrise at night, with exact times
-- **UV index chip.** Color-banded UV chip with localized band labels (Low / Moderate / High / Very High / Extreme)
+- **Sun-cycle strip.** Day/night progress bar driven by locally computed NOAA solar times (`solar-times.ts`); next sunset during the day, next sunrise at night, with exact times
+- **UV index & AQHI chips.** Color-banded UV chip with localized band labels (Low / Moderate / High / Very High / Extreme), plus HK-only EPD AQHI (rests in the quiet shelf at ≤ 4; renders the full color-coded chip at 5+)
 
 ## At a glance (today + tomorrow)
 
@@ -18,9 +18,12 @@ The hero section displays:
 
 ## Hourly forecast
 
-6-hour forecast with an interactive line chart:
+8-hour forecast with an interactive line chart (falls back to an unavailable notice when Open-Meteo is down):
 - Temperature trend (left Y-axis)
 - Precipitation probability as translucent bars behind the temperature line (right Y-axis); the tooltip shows the chance and the expected rainfall in mm (or in)
+- Strong-gust shading bands when wind gusts reach ≥ 50 km/h (`STRONG_WIND_GUST_KMH`)
+- Sunrise (`☀︎`) and sunset (`☾`) vertical markers from locally computed solar times
+- Share button in the card header (see "Share the forecast" below)
 
 ## Daily forecast
 
@@ -29,44 +32,64 @@ The hero section displays:
 - Weather conditions
 - Precipitation probability
 - Weather icons
+- Tooltip and screen-reader table details for wind, strong wind gusts (≥ 50 km/h), and daily max UV index
+- Share button in the card header (see "Share the forecast" below)
+
+## Share the forecast
+
+A share icon in both the daily and hourly forecast card headers composes the upcoming weather into a short, chat-friendly message and opens the platform share sheet (`navigator.share`); where no share sheet exists (desktop) the message is copied with a confirmation toast instead.
+
+- The message is built by `buildForecastShareText` / `buildHourlyForecastShareText` (`src/lib/share-forecast.ts`) from `weather.daily` / `weather.hourly`, units, language, the city's timezone, and a deep link (`?lat=&lon=&name=`) so recipients open directly on the sender's city (`src/lib/weather/deep-link.ts`). It renders in English or Traditional Chinese to match the app and respects the unit setting.
+- Share-sheet dismissal (`AbortError`) is treated as "user cancelled", not an error; any other share failure falls through to the clipboard fallback.
+- Deliberately rejected: sharing the nowcast map as an image (MapLibre WebGL canvas + cross-origin tiles → `toDataURL()` taint risk, and a 2-hour nowcast is stale within the hour). A v2 branded image card may follow if the text share proves useful (see `TODO.md`).
 
 ## Settings and navigation
 
 The hamburger menu covers:
+- **Theme toggle.** Light, dark, and auto (sun-synced via local solar math) modes
+- **Units toggle.** Metric (°C / km/h / mm) and US (°F / mph / in)
+- **Language toggle.** English and Traditional Chinese
+- **Text size toggle.** Small (80%), Medium (100%), and Large (125%) root font scale
 - **Global city search.** Autocomplete over the Open-Meteo Geocoding API
 - **Recent locations.** The last 3 visited cities
 - **Current location.** One-tap geolocation
-- **Theme toggle.** Light, dark, and auto (sun-synced) modes
-- **Language toggle.** English and Traditional Chinese
 - **Manual refresh.** Fetches fresh data on demand; falls back to the last cached snapshot if the source is unreachable
+- **Feedback.** In-app feedback dialog (`FeedbackDialog` → `/api/feedback` → Linear) with automatic device diagnostics and a clipboard fallback
 - **Data-source credit.** "Data from Open-Meteo & HK Observatory" (or Open-Meteo alone outside Hong Kong) at the bottom of the menu — the page footer was removed so the forecast deck can use the full viewport height
 
-## Weather alerts
+## Weather alerts & connectivity
 
-HKO warnings render as compact icons in the top bar; clicking opens a modal with the full safety text. Coverage:
+HKO warnings render as compact icons in the top bar; clicking opens a modal with the full safety text, and live changes trigger toast notifications and icon pulses:
 - Typhoon signals (TC1, TC3, TC8, TC8B-D, TC9, TC10)
-- Rainstorm warnings (Red, Amber)
+- Rainstorm warnings (Red, Amber, Black)
 - Special weather advisories (Hot Weather, Cold Weather, Frost, etc.)
 - Tsunami and landslip warnings
-- 20 locally-hosted animated warning GIFs (no CDN dependencies)
+- 21 locally-hosted animated warning GIFs (no CDN dependencies)
 - Cancelled warnings are filtered with `actionCode.toUpperCase() !== 'CANCEL'` (case-insensitive; HKO returns uppercase `CANCEL`). The filter is locked against the live fixture in `src/lib/__fixtures__/`
+- **Offline indicator.** `OfflineIndicator` shows an amber chip in the top bar whenever the browser goes offline, paired with `WeatherBanners` for partial-source or cached-fallback notices.
+
+## Holiday countdown & easter egg
+
+For Hong Kong locations, `HolidayBadge` (`useNextHoliday` + Nager.Date) displays the countdown to the next public holiday (in the header on desktop, and between deck dots on mobile) and opens a holiday details dialog on tap. On a public holiday itself (or via the `c-c-f-f` key sequence), `HolidayConfetti` plays a celebratory burst (respecting `prefers-reduced-motion`).
 
 ## Rain-start banner
 
 A thin strip above the at-a-glance row (both mobile and desktop layouts) answering "when will it rain?":
-- **No rain expected in the next N h** / **Rain expected around HH:MM · in ~N min** / **Raining now · easing around HH:MM**, with a small upcoming-precipitation bar strip
-- Merges two free sources with complementary strengths: the HKO gridded nowcast (0–2 h, ~1 km cells — district-accurate) and Open-Meteo 15-minute/hourly precipitation (up to 24 h — city-scale, ~8 km model cells, so Open-Meteo-backed copy carries a "city-wide" qualifier)
-- The Open-Meteo 15-minute series arrives inside the existing unified weather fetch (no extra request); the HKO grid segment upgrades automatically once the rain map has been loaded (it reads the shared query cache and never triggers the 2.7 MB CSV download itself)
-- Renders nothing when neither source has usable data; phrasing refreshes on a minute tick
+- **Rain expected around HH:MM · in ~N min** / **Raining now · easing around HH:MM**, with a small upcoming-precipitation bar strip labelled "next 6 h" (hidden on a no-rain verdict)
+- Merges two free sources with complementary strengths: the HKO gridded nowcast (0–2 h, ~1 km cells — district-accurate) and Open-Meteo 15-minute/hourly precipitation (up to 6 h scanned — city-scale, ~8 km model cells, so Open-Meteo-backed copy carries a "city-scale" qualifier)
+- The Open-Meteo 15-minute series arrives inside the existing unified weather fetch (no extra request). For in-region cities, `useNowcastAutoLoad` silently fetches a KB-sized crop from `/api/nowcast?lat=&lon=` after first paint to upgrade 0–2 h to district accuracy (falling back to the full-domain map cache if loaded, or Open-Meteo in local dev without serverless functions)
+- Renders nothing when neither source has usable data or no rain is expected; phrasing refreshes on a minute tick
+- Follows the selected city (wording stays location-neutral, not geolocation-only); a step counts as wet at ≥ 0.2 mm (`RAIN_THRESHOLD_MM = MIN_OVERLAY_MM` in `src/lib/rain-start.ts`), with amounts shown as bar heights rather than mm text
 
 ## Gridded rainfall nowcast
 
 - HKO gridded rainfall data visualized on an interactive MapLibre map
 - Covers Hong Kong and the Pearl River Delta (Shenzhen, Guangzhou, Macau, Zhuhai; extends into Guangdong, China)
-- Forecast step controls sit directly above the map: Play/Pause button, the active `Forecast Step` label (formatted HH:MM), the timeline slider, and clickable per-step buttons.
+- Skips the "Load Map" prompt when `weather-nowcast-cache-v2` (schema v3, 15-min TTL) is fresh; otherwise waits for a tap and streams sparse rain-only rows via `/api/nowcast?mode=full` (with a cache-busted `HEAD` `Last-Modified` freshness probe and cache-busted `GET` downloads so refreshes never serve stale edge/browser responses)
+- Forecast step controls sit directly above the map: Play/Pause button, the active `Forecast Step` label (formatted HH:MM), the timeline slider, and clickable per-step buttons
 - Map follows underneath with the active timestep's color-bucketed GeoJSON overlay
-- MSC GeoMet (Meteorological Service of Canada, Vancouver) rainfall tile layer via WMS, rendered through `MSCRainfallMap`
-- Carto basemap support for vector tiles when `VITE_CARTO_API_KEY` is set
+- MSC GeoMet (Meteorological Service of Canada, Vancouver) rainfall tile layer via WMS, rendered through `MSCRainfallMap` (auto-loads with its section)
+- Carto vector/raster basemap support (`VITE_CARTO_API_KEY` required in production builds; keyless/raster fallback in dev)
 - Precise ending timestamps are derived from raw CSV `endTime` values
 - User location blue pin marker with automatic map zoom to data extent
 - Scroll wheel zoom, double-click zoom, and zoom controls
