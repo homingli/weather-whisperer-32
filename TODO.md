@@ -28,11 +28,11 @@ in ~45 min" / "Raining now · easing around 17:00") from the HKO gridded
 nowcast merged with Open-Meteo minutely_15/hourly (`src/lib/rain-start.ts`),
 with a bar strip encoding per-window mm. The entry's open decisions are
 resolved: it follows the selected city (wording stays location-neutral, not
-geolocation-only), the wet-window threshold is a fixed 0.1 mm per step
-(`RAIN_THRESHOLD_MM`), and amounts show as bar heights rather than a
+geolocation-only), the wet-window threshold is a fixed 0.2 mm per step
+(`RAIN_THRESHOLD_MM`, matching `MIN_OVERLAY_MM`), and amounts show as bar heights rather than a
 "Rain (2 mm) around 15:00" text format or a mm/h rate. Remaining:
 
-- User-configurable threshold: 0.1 mm is fixed; expose an "x mm" setting
+- User-configurable threshold: 0.2 mm is fixed; expose an "x mm" setting
   only if drizzle-grade windows prove too chatty in practice.
 - Toast when rain newly crosses the threshold while the app is open,
   mirroring the warning-change toasts in `Index.tsx`.

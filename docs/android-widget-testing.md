@@ -77,10 +77,11 @@ produced an empty sun cell after the v2 upgrade).
 Bump `WIDGET_SCHEMA` (both sides) whenever a key is renamed, removed or
 changes meaning — or when a new renderer starts consuming a key that older
 payloads predate. Adding an otherwise-unread optional key does not need a
-bump. The v3 bump is the second case: `rainIcon` is drawn only by the 2x1
-alerts widget, so a v2 payload (no `rainIcon`) would have rendered that
-widget silently umbrella-less; the mismatch now falls back to the neutral
-state instead.
+bump. For example, v3 added `rainIcon` (drawn only by the 2x1 alerts widget,
+so a v2 payload would have rendered it umbrella-less), and v4 replaced the
+single `warning*` fields with a `warnings` array so both widgets show every
+active HKO alert. On any mismatch the renderer falls back to the neutral
+"open the app" state instead.
 
 ## Reading a widget on a real phone
 

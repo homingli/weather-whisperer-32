@@ -1,7 +1,8 @@
 # AQHI card — viability notes (issue #99 spike)
 
-Branch: `explore/aqhi-viability`. Status: **viable, with three caveats** — the
-data source, transport, parsing, pipeline, and UI slot are all proven below.
+> **Status: Shipped.** AQHI is live in production (merged to `main` and `mobile`; see `src/lib/hko-aqhi.ts` and `src/components/CurrentWeather.tsx`, with the HML-9 quiet-shelf threshold at AQHI ≤ 4). The notes below preserve the original Sep 2026 spike investigation.
+
+Original spike branch: `explore/aqhi-viability`. Status at spike close: **viable, with three caveats** — the data source, transport, parsing, pipeline, and UI slot are all proven below.
 
 ## What this branch contains
 

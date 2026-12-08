@@ -8,9 +8,9 @@ Weather Whisperer is a weather app that answers the questions behind the forecas
 
 **Get a straight answer about rain.** The app tells you plainly whether an umbrella is worth carrying. A "when will it rain?" banner tells you when rain is expected — or, if it is already raining, when it should ease — and the today-and-tomorrow strip shows each day's temperature range, with the chance of rain only when it is worth knowing about — at least one in five.
 
-**Look ahead by hours or by week.** An interactive chart traces the temperature through the next six hours with the chance of rain behind it, and a seven-day outlook carries you through the rest of the week.
+**Look ahead by hours or by week.** An interactive chart traces the temperature through the next eight hours with the chance of rain behind it, and a seven-day outlook carries you through the rest of the week.
 
-**Share the days ahead.** A share icon on the seven-day outlook turns the coming days into a short message — conditions, temperatures and rain chances, plus a link to the app — ready for the group chat planning the weekend. Phones open the native share sheet; elsewhere the message is copied, ready to paste.
+**Share the days or hours ahead.** A share icon on the hourly and seven-day forecast cards turns the upcoming weather into a short message — conditions, temperatures and rain chances, plus a link to that city in the app — ready for the group chat. Phones open the native share sheet; elsewhere the message is copied, ready to paste.
 
 **Check any city, in its own time.** Search for a place by name, let the app find you automatically, or jump back to your recent cities with one tap. Every forecast shows the local time of that city — useful when you are travelling or checking on family elsewhere.
 
@@ -45,11 +45,11 @@ pnpm install --ignore-scripts   # dependencies; lifecycle scripts are not run
 npm run dev   # http://localhost:8080 with hot reload
 ```
 
-Other useful commands: `npm run build` (production build), `npm run lint`, and `npm test` (add `--run` for a single pass). Node.js 20+ required.
+Other useful commands: `npm run build` (production build), `npm run lint`, `npm run typecheck`, and `npm test` (add `--run` for a single pass). Node.js 24 (`24.x`, see `.nvmrc`) required.
 
-The map uses a Carto vector basemap when `VITE_CARTO_API_KEY` is set and falls back to open tiles without it. `npm run audit:viewports` checks the app at every iPhone portrait width against layout regressions; see `scripts/audit/README.md`.
+The map uses a Carto vector basemap (`VITE_CARTO_API_KEY` is required for production builds via `vite build`; dev builds fall back to keyless Carto URLs and raster tiles). `npm run audit:viewports` checks the app at every iPhone portrait width against layout regressions; see `scripts/audit/README.md`.
 
-The in-app feedback form (`api/feedback.ts`) files submissions as Linear issues and needs `LINEAR_API_KEY` in the Vercel project environment (all environments); without it the endpoint responds `not_configured` and the app shows an error toast. Native (Capacitor) builds must also set `VITE_API_BASE=https://weather-whisperer.vercel.app` so the form reaches the deployed endpoint cross-origin — web builds leave it unset and use the same-origin path.
+The in-app feedback form (`api/feedback.ts`) files submissions as Linear issues and needs `LINEAR_API_KEY` in the Vercel project environment (all environments); without it the endpoint responds `not_configured` and the app shows an error toast. Native (Capacitor) builds must also set `VITE_API_BASE=https://weather-whisperer.vercel.app` so `/api/feedback` and `/api/nowcast` reach the deployed endpoints cross-origin — web builds leave it unset and use same-origin paths.
 
 ### Android APK
 
@@ -59,7 +59,7 @@ The `android/` directory is a Capacitor shell that wraps the web build into an i
 pnpm run apk
 ```
 
-That builds the web assets, syncs them into the native shell, and runs `gradlew assembleDebug`; the APK lands at `android/app/build/outputs/apk/debug/weather-whisperer-v<version>.apk` (version = `versionName` in `android/app/build.gradle`). The sync step also regenerates the gitignored `capacitor-cordova-android-plugins/` directory that `android/settings.gradle` includes, so it must run at least once on a fresh clone before any gradle command.
+That builds the web assets, syncs them into the native shell, and runs `gradlew assembleDebug`; the debug APK lands at `android/app/build/outputs/apk/debug/weather-whisperer-v<version>-dev.<sha>.apk` (and `pnpm run apk:release` builds `android/app/build/outputs/apk/release/weather-whisperer-v<version>.apk`, where `version` = `versionName` in `android/app/build.gradle`). The sync step also regenerates the gitignored `capacitor-cordova-android-plugins/` directory that `android/settings.gradle` includes, so it must run at least once on a fresh clone before any gradle command.
 
 ## Documentation
 
@@ -68,3 +68,5 @@ That builds the web assets, syncs them into the native shell, and runs `gradlew 
 - [Local storage and caching](./docs/local-storage.md) — how offline and cached data work
 - [Performance](./docs/performance.md) — refetch cadence, lazy loading, render isolation
 - [Accessibility](./docs/accessibility.md) — WCAG 2.1 AA status and remaining work
+- [Android widget testing](./docs/android-widget-testing.md) — emulator test loop and payload schema rules
+- [Mobile changelog](./CHANGELOG.mobile.md) — release notes for Android `apk-v*` builds
