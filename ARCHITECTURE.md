@@ -148,12 +148,14 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
   - `RainStartBanner.tsx`: thin "when will it rain?" strip above the at-a-glance row (both layouts). Merges `WeatherData.minutely` (Open-Meteo, city-scale) with the HKO `RainGrid` when the rain map has populated the shared `['hkoGriddedRainfallNowcast']` cache — the 0–2 h segment then upgrades to district accuracy. Read-only query subscription (`enabled: false`) so the banner never triggers the 2.7 MB CSV fetch; minute-tick re-render keeps "in ~N min" phrasing current; renders only for rain-expected / raining-now verdicts (a no-rain verdict hides the strip — the at-a-glance row carries the all-clear), and a payload with no usable series also renders nothing. Merge logic lives in `src/lib/rain-start.ts`.
   - `FeedbackDialog.tsx`: in-app feedback form (HML-44). POSTs to the `/api/feedback` Vercel function, which files it as a Linear issue; send is gated on connectivity and "Copy details" stays as the universal fallback. Client helpers: `src/lib/feedback.ts`, `src/lib/feedback-diagnostics.ts`.
   - `FetchingStatus.tsx` + `StatusBadge.tsx`: fetch-progress pill (in-progress / completed / failed) on the `--severity-*` semantic tokens; status changes announced through the shared status live region.
-  - `HolidayBadge.tsx`: next-public-holiday countdown chip (Nager.Date via `useNextHoliday`), timezone-aware; tapping opens the details dialog.
-  - `LocalClock.tsx`: live clock in the selected city's timezone; drops seconds and ticks per-minute on narrow viewports.
-  - `MobileSwiperDeck.tsx`: shared Swiper deck behind the mobile layout (forecast + nowcast panes); exposes an imperative `slideTo` for anchor-like jumps.
-  - `RainfallMap.tsx`: Chunk-split wrapper → `RainfallMapInner` (HKO gridded nowcast) via lazy loading. Shows "Load Map" prompt. Error boundary catches lazy-chunk load failures.
-  - `RainfallMapInner.tsx`: HKO gridded nowcast (CSV parsed → GeoJSON, time-slider, timeline step buttons). Fetches CSV into `RainGrid`, converts client-side to GeoJSON using `[longitude, latitude]` coordinates. Query with `staleTime: NOWCAST_CACHE_TTL_MS`, `refetchInterval: NOWCAST_REFETCH_INTERVAL_MS (30 min)`, `retry: 1`.
-  - `MSCRainfallMap.tsx`: Chunk-split wrapper → `MSCRainfallMapInner` (MSC GeoMet (Meteorological Service of Canada) rainfall WMS tile layer for Vancouver). Error boundary catches lazy-chunk load failures. Auto-loads when the section renders (no prompt).
+  - `HolidayBadge.tsx`: next-public-holiday countdown chip (Nager.Date via `useNextHoliday`), timezone-aware; tapping opens the details dialog. Renders in the header on desktop and between pagination dots on mobile.
+  - `HolidayConfetti.tsx`: celebratory confetti burst triggered on HK public holidays (once-per-day toast guarded by `weather-egg-holiday-toast`) or via the `c-c-f-f` key sequence (`useKeySequence`), respecting `prefers-reduced-motion`.
+  - `LocalClock.tsx`: live `HH:MM` clock in the selected city's timezone; ticks once per minute aligned to the minute boundary and re-syncs on `visibilitychange`.
+  - `MobileSwiperDeck.tsx`: shared Swiper deck behind the mobile layout (forecast + nowcast panes, up to 4 slides); exposes an imperative `slideTo` for anchor-like jumps, `bulletGapAfterIndex` to seat `HolidayBadge` cleanly between dots, and `onSlideChangeStart(activeIndex)` (Swiper's `slideChangeTransitionStart`) so Index can mount the map slide's content as the deck approaches it.
+  - `NowcastMapShared.tsx`: shared UI chrome (`NowcastTimelineBar`, `MapTopRightControls`, `SlowChip`, `MapErrorOverlay`, `StaleErrorPill`, `MapLegend`) reused by both `RainfallMapInner` and `MSCRainfallMapInner`.
+  - `RainfallMap.tsx`: Chunk-split wrapper → `RainfallMapInner` (HKO gridded nowcast) via lazy loading. Skips the "Load Map" prompt when `weather-nowcast-cache-v2` is fresh. Error boundary catches lazy-chunk load failures. The inner map mounts behind `useMapMountGate` (the shell's `mount` prop); the card, header and prompt are never gated.
+  - `RainfallMapInner.tsx`: HKO gridded nowcast (CSV parsed → GeoJSON, time-slider, timeline step buttons). Fetches sparse rain-only rows via `/api/nowcast?mode=full` on web, gated by a `HEAD` `Last-Modified` freshness probe with cache-busting on decided downloads; `staleTime: NOWCAST_CACHE_TTL_MS`, `refetchInterval: NOWCAST_REFETCH_INTERVAL_MS (30 min)` floored at `REFETCH_ON_FAILURE_MS`, `retry: 1`.
+  - `MSCRainfallMap.tsx`: Chunk-split wrapper → `MSCRainfallMapInner` (MSC GeoMet (Meteorological Service of Canada) rainfall WMS tile layer for Vancouver). Error boundary catches lazy-chunk load failures. Auto-loads without a prompt once its card is approached (same `useMapMountGate` as `RainfallMap`).
   - `MSCRainfallMapInner.tsx`: MSC WMS tile rendering with batch error tracking, tile load hang guard (20s), and retry nonce. Shows stale-data indicator when tiles fail to load.
   - `MapLibreMap.tsx`: MapLibre basemap wrapper (CARTO vector/raster tiles). Handles user location marker.
   - `SettingsMenu.tsx`: Global settings controls (Units, Theme, Language, Text size, Location, manual refresh)
@@ -167,6 +169,8 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
 - `src/hooks/`: React hooks
   - `useCitySearch.ts`: Open-Meteo Geocoding API autocomplete
   - `useIsMobile.ts`: single refcounted `matchMedia` (max-width: 1080px) listener shared by Index and both map components — replaces three duplicate MediaQueryList listeners
+  - `useMapMountGate.ts`: mount gate for both nowcast map shells. ANDs the shell's `mount` prop (default true; Index flips it from the deck's slide-change event on mobile, where the deck clips off-screen slides) with a viewport gate on desktop — an `IntersectionObserver` on the map area with a 200px bottom margin that opens on first approach, and opens at once when the observer is unavailable.
+  - `useKeySequence.ts`: key-sequence detector (powers the `c-c-f-f` holiday confetti trigger)
   - `useLocateCity.ts`: shared "use my location" flow — browser geolocation → reverse geocode → city swap, with toast/error states
   - `useNextHoliday.ts`: React Query wrapper over the Nager.Date holiday fetch and next-holiday computation in the city's timezone
   - `useOnlineStatus.ts`: Returns `true` while the browser reports offline (consumed by `OfflineIndicator`)
@@ -415,7 +419,7 @@ Timeouts throw → trigger React Query retry. No `Cache-Control` headers set or 
 `weather-last-known-v2` is the new persistence layer. The app reads it synchronously on mount, clears it on city switch, and overwrites it on every successful `fetchWeather` call. The envelope's `cityId` (lat/lon rounded to 2 decimal places) prevents cross-city paint. A schema version mismatch or parse error causes a silent drop rather than a crash.
 
 ## Testing strategy
-The project uses **Vitest** with jsdom. Coverage is split across layers (**687 tests**, 56 files):
+The project uses **Vitest** with jsdom. Coverage is split across layers (**694 tests**, 58 files):
 - **Unit tests** (lib/):
   - `src/lib/weather.test.ts` (2): Open-Meteo client parsing, WMO weather-code mapping, recent-cities helpers.
   - `src/lib/weather/hko-codes.test.ts` (15): WMO weather-code descriptions and icons.
@@ -443,14 +447,16 @@ The project uses **Vitest** with jsdom. Coverage is split across layers (**687 t
   - `src/components/OfflineIndicator.test.tsx` (5): hidden while online, badge appears on `offline` event / offline-at-mount, hides on `online` event, Traditional Chinese string.
   - `src/components/WeatherAlerts.test.tsx` (12): HKO warning rendering, modal open/close, warning detail display, cancellation filter (mixed-case + uppercase `CANCEL`), live-fixture replay of the 2026-07-31 cancelled amber rainstorm regression (EN + TC), TC/rainstorm signal icons, pulse animation.
   - `src/components/WeatherBanners.test.tsx` (8), `src/components/SettingsMenu.test.tsx` (24).
-  - `src/components/CitySearch.test.tsx` (7), `src/components/FeedbackDialog.test.tsx` (10), `src/components/HolidayBadge.test.tsx` (6), `src/components/MobileSwiperDeck.test.tsx` (3).
+  - `src/components/CitySearch.test.tsx` (7), `src/components/FeedbackDialog.test.tsx` (10), `src/components/HolidayBadge.test.tsx` (6), `src/components/MobileSwiperDeck.test.tsx` (4).
+  - `src/components/RainfallMap.test.tsx` (5): mount-gate shell — inner held back while `mount` is false and mounted when true, desktop observer opens once on approach then stops observing, mobile deck gate opens on `mount` alone, "Load Map" prompt kept without a cached nowcast.
+  - `src/components/MSCRainfallMap.test.tsx` (1): inner map waits for mount before rendering.
   - `src/components/HolidayConfetti.test.tsx` (7): hidden at playKey 0, burst + auto-hide after the 6s window, replay on increment (including mid-burst remount), reduced-motion users get nothing mounted.
   - `src/pages/NotFound.test.tsx` (6): 404 page rendering, programmatic focus on h1.
 - **Integration test**:
   - `src/test/Integration.test.tsx` (1): composes `CurrentWeather` + `HourlyForecast` with providers and fake timers; validates locale-agnostic time formatting (bounded `/09:00:00\s*PM/` pattern).
   - `src/test/RechartsRender.test.tsx` (2): no-mock Recharts smoke — the real hourly `ComposedChart` (line, rain bars, axis ticks) renders in jsdom.
 - **Serverless test**:
-  - `api/feedback.test.ts` (8): the `/api/feedback` Vercel function (Linear issue filing).
+  - `api/feedback.test.ts` (8), `api/nowcast.test.ts` (22): the Vercel functions (Linear issue filing; cropped/sparse nowcast streaming).
 
 Test infra: `matchMedia` stubbed globally in `src/test/setup.ts` via `vi.stubGlobal`. Component tests that need viewport-specific branches (LocalClock narrow mode) use `vi.stubGlobal('matchMedia', ...)`; globals are un-stubbed in `beforeEach`. Fetch mocking: `vi.stubGlobal('fetch')` with `vi.unstubAllGlobals()` in setup for tests that need custom fetch responses.
 
