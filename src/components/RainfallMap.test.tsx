@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { LanguageProvider } from '@/contexts/LanguageProvider';
 import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { RainfallMap } from './RainfallMap';
 import { writeNowcastCache } from '@/lib/nowcastCache';
 
@@ -137,5 +138,18 @@ describe('RainfallMap mount gate', () => {
 
     expect(screen.getByRole('button', { name: /load map/i })).toBeInTheDocument();
     expect(screen.queryByTestId('rainfall-map-inner')).not.toBeInTheDocument();
+  });
+
+  it('mounts the inner map on a "Load Map" tap even while mount is false', async () => {
+    // Keyboard and screen-reader navigation can activate the button on the
+    // off-screen slide before any deck transition opened the gate. An
+    // explicit request must not be answered with the empty placeholder.
+    window.localStorage.clear();
+    renderMap(false);
+    await settle();
+
+    await userEvent.click(screen.getByRole('button', { name: /load map/i }));
+
+    expect(await screen.findByTestId('rainfall-map-inner')).toBeInTheDocument();
   });
 });
