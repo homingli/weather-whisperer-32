@@ -290,6 +290,14 @@ const Index = () => {
     if (activeIndex >= DECK_NOWCAST_SLIDE - 1) setMapArmed(true);
   }, []);
 
+  // Keyboard navigation walks into the slides by focus, never by a deck
+  // transition, so any key inside the deck arms the map as well — otherwise
+  // Tab would arrive at a map slide that never mounts.
+  const armDeckByKey = useCallback(() => {
+    setDeckArmed(true);
+    setMapArmed(true);
+  }, []);
+
   // ── Easter egg: confetti ──
   // Plays once per app open when the shown day IS a HK public holiday, and
   // replays on EVERY c-c-f-f konami: the play key is a sum, so a manual
@@ -510,7 +518,7 @@ const Index = () => {
                   onPointerDownCapture={armDeck}
                   onTouchStartCapture={armDeck}
                   onWheelCapture={armDeck}
-                  onKeyDownCapture={armDeck}
+                  onKeyDownCapture={armDeckByKey}
                 >
                   {/* Glance strip stays above the deck so it is glanceable on
                       every slide (hero + hourly/daily live on separate swipe

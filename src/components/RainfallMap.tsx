@@ -51,7 +51,13 @@ export const RainfallMap = ({ userLocation, mount = true }: { userLocation?: Use
   // worth a WebGL context now": the chunk warm-up above still runs on a
   // fresh cache, so the gate opens onto a loaded chunk.
   const areaRef = useRef<HTMLDivElement>(null);
-  const ready = useMapMountGate(mount, areaRef);
+  const gate = useMapMountGate(mount, areaRef);
+  // A "Load Map" tap is an explicit request and must never be answered with
+  // the empty placeholder. Keyboard and screen-reader navigation can activate
+  // the button on the off-screen slide before any deck transition opened the
+  // gate.
+  const [requested, setRequested] = useState(false);
+  const ready = gate || requested;
 
   return (
     <div className="editorial-card overflow-hidden">
@@ -73,7 +79,10 @@ export const RainfallMap = ({ userLocation, mount = true }: { userLocation?: Use
             </p>
             <button
               type="button"
-              onClick={() => setIsLoaded(true)}
+              onClick={() => {
+                setIsLoaded(true);
+                setRequested(true);
+              }}
               className="px-6 py-2.5 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors shadow-xs font-medium pointer-events-auto"
             >
               {t('nowcast.load')}
