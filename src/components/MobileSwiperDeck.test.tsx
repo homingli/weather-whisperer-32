@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createRef } from 'react';
 import { render, waitFor, act } from '@testing-library/react';
 import { MobileSwiperDeck } from './MobileSwiperDeck';
@@ -18,14 +18,20 @@ function DeckHarness({
   deckRef,
   withMap,
   bulletGapAfterIndex,
+  onSlideChangeStart,
 }: {
   deckRef: RefObject<MobileSwiperDeckHandle | null>;
   withMap: boolean;
   bulletGapAfterIndex?: number;
+  onSlideChangeStart?: (activeIndex: number) => void;
 }) {
   return (
     <div>
-      <MobileSwiperDeck ref={deckRef} bulletGapAfterIndex={bulletGapAfterIndex}>
+      <MobileSwiperDeck
+        ref={deckRef}
+        bulletGapAfterIndex={bulletGapAfterIndex}
+        onSlideChangeStart={onSlideChangeStart}
+      >
         <div>hero</div>
         <div>hourly</div>
         <div>daily</div>
@@ -91,6 +97,28 @@ describe('MobileSwiperDeck', () => {
       expect(slides(container)[2]).toHaveClass('swiper-slide-active');
       expect(slides(container)[2].textContent).toBe('daily');
     });
+  });
+
+  it('reports onSlideChangeStart with the slide a transition starts toward', async () => {
+    // Index mounts the map slide's MapLibre map from this event: the deck
+    // clips its off-screen slides, so nothing else can see them coming.
+    const onSlideChangeStart = vi.fn();
+    const deckRef = createRef<MobileSwiperDeckHandle>();
+    const { container } = render(
+      <DeckHarness deckRef={deckRef} withMap onSlideChangeStart={onSlideChangeStart} />,
+    );
+
+    await waitFor(() => {
+      expect(slides(container)).toHaveLength(4);
+    });
+    // Mounting the deck is not a transition.
+    expect(onSlideChangeStart).not.toHaveBeenCalled();
+
+    act(() => {
+      deckRef.current?.slideTo(2);
+    });
+
+    expect(onSlideChangeStart).toHaveBeenCalledWith(2);
   });
 
   it('bullet gap marks the bullet after the gap and adds no extra container child', async () => {

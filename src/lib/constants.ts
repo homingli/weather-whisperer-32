@@ -168,6 +168,10 @@ export const TIMING = {
   THEME_AUTO_TICK_MS: 5 * 60 * 1000,
   /** Rainfall timeline autoplay step interval */
   RAINFALL_AUTOPLAY_MS: 1500,
+  /** Mobile deck: cap on the idle wait before the two off-screen chart slides
+   *  mount. The requestIdleCallback timeout, and the plain setTimeout on
+   *  engines without requestIdleCallback (iOS WebViews). */
+  DECK_ARM_IDLE_TIMEOUT_MS: 3000,
   /** How long a load must hold before the nowcast map surfaces the
    *  slow-connection chip (so the spinner doesn't read as stuck). */
   NOWCAST_SLOW_CHIP_MS: 10_000,
