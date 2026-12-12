@@ -88,7 +88,7 @@ A thin strip above the at-a-glance row (both mobile and desktop layouts) answeri
 - Skips the "Load Map" prompt when `weather-nowcast-cache-v2` (schema v3, 15-min TTL) is fresh; otherwise waits for a tap and streams sparse rain-only rows via `/api/nowcast?mode=full` on web (with a `HEAD` `Last-Modified` freshness probe on scheduled refetches) or fetches directly via `CapacitorHttp` on native builds
 - Forecast step controls sit directly above the map: Play/Pause button, the active `Forecast Step` label (formatted HH:MM), the timeline slider, and clickable per-step buttons
 - Map follows underneath with the active timestep's color-bucketed GeoJSON overlay
-- MSC GeoMet (Meteorological Service of Canada, Vancouver) rainfall tile layer via WMS, rendered through `MSCRainfallMap` (auto-loads with its section)
+- MSC GeoMet (Meteorological Service of Canada, Vancouver) rainfall tile layer via WMS, rendered through `MSCRainfallMap` (auto-loads without a prompt once its card is approached)
 - Carto vector/raster basemap support (`VITE_CARTO_API_KEY` required in production builds; keyless/raster fallback in dev)
 - Precise ending timestamps are derived from raw CSV `endTime` values
 - User location blue pin marker with automatic map zoom to data extent

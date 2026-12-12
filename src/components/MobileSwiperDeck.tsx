@@ -20,6 +20,14 @@ interface MobileSwiperDeckProps {
    * uniform row (non-HK cities, or badge hidden).
    */
   bulletGapAfterIndex?: number;
+  /**
+   * Fires when a transition to another slide STARTS, with the index being
+   * moved to (Swiper's `slideChangeTransitionStart`: swipes, bullet taps and
+   * programmatic slideTo alike). Index mounts the map slide's MapLibre map
+   * from this event as the deck approaches it — the deck clips its off-screen
+   * slides, so an IntersectionObserver can never see them.
+   */
+  onSlideChangeStart?: (activeIndex: number) => void;
 }
 
 /**
@@ -38,7 +46,7 @@ interface MobileSwiperDeckProps {
  * rainfall map legend; the config below targets that external element.
  */
 export const MobileSwiperDeck = forwardRef<MobileSwiperDeckHandle, MobileSwiperDeckProps>(
-  function MobileSwiperDeck({ children, bulletGapAfterIndex }, ref) {
+  function MobileSwiperDeck({ children, bulletGapAfterIndex, onSlideChangeStart }, ref) {
     const instanceRef = useRef<SwiperClass | null>(null);
 
     useImperativeHandle(
@@ -76,6 +84,7 @@ export const MobileSwiperDeck = forwardRef<MobileSwiperDeckHandle, MobileSwiperD
     return (
       <Swiper
         modules={[Pagination]}
+        onSlideChangeTransitionStart={(instance) => onSlideChangeStart?.(instance.activeIndex)}
         onSwiper={(instance) => {
           instanceRef.current = instance;
         }}

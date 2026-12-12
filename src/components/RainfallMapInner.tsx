@@ -296,6 +296,11 @@ export default function RainfallMapInner({
       return null;
     }
   }, [initialNowcast]);
+  // When the cached rows were written. The inner can mount long after the
+  // shell read the cache (mount gate, useMapMountGate), so the rows must be
+  // stamped with their own age: past the TTL they read as stale and React
+  // Query probes on mount instead of serving the start-up snapshot as fresh.
+  const rowsWrittenAt = initialNowcast?.cachedAt ?? 0;
 
   // Same 1080px breakpoint as the rest of the app (shared refcounted
   // matchMedia listener in useIsMobile).
@@ -356,7 +361,7 @@ export default function RainfallMapInner({
       return cachedAt + TIMING.NOWCAST_CACHE_TTL_MS - Date.now();
     },
     initialData: cachedResult ?? undefined,
-    initialDataUpdatedAt: cachedResult ? Date.now() : 0,
+    initialDataUpdatedAt: cachedResult ? rowsWrittenAt : 0,
     // One automatic retry on transient failure (cell-edge blip, Vercel edge
     // hiccup). After the retry fails, the query settles into error state
     // and the UI shows the stale-data indicator (previous fetch's grid

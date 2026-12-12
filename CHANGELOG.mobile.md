@@ -14,6 +14,10 @@ this file.
 
 - Security pass — audit 19 → 0 advisories
 
+### Polish
+
+- Start-up jank cut — off-screen slides no longer mount at launch: the hourly and 7-day charts load when you touch the deck or when the app goes idle, the rain map as you swipe toward it. Start-up blocking time falls about 4x with a cached rain map (880–920 → 200–220 ms at 4x CPU throttle)
+
 ## v0.8.8
 
 ### New
