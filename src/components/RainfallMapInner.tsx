@@ -293,6 +293,11 @@ export default function RainfallMapInner({
       return null;
     }
   }, [initialNowcast]);
+  // When the cached rows were written. The inner can mount long after the
+  // shell read the cache (mount gate, useMapMountGate), so the rows must be
+  // stamped with their own age: past the TTL they read as stale and React
+  // Query probes on mount instead of serving the start-up snapshot as fresh.
+  const rowsWrittenAt = initialNowcast?.cachedAt ?? 0;
 
   // Same 1080px breakpoint as the rest of the app (shared refcounted
   // matchMedia listener in useIsMobile).
@@ -370,11 +375,12 @@ export default function RainfallMapInner({
       );
     },
     initialData: cachedResult ?? undefined,
-    // No explicit initialDataUpdatedAt: when initialData is present, query-core
-    // defaults the anchor to the fetch moment (Date.now() at query creation —
-    // its own clock, outside render), which is exactly the mount-time anchor
-    // the explicit value used to provide. Call Date.now() here directly and
-    // the React compiler (rightly) rejects the impure render read.
+    // The cache's own write time, not the mount time. Without it query-core
+    // defaults the anchor to the query's creation moment, and a late-mounted
+    // inner (mount gate, useMapMountGate) served a start-up snapshot as fresh
+    // for a whole TTL. rowsWrittenAt is read off the persisted snapshot — a
+    // pure read the React compiler accepts, unlike a Date.now() call here.
+    initialDataUpdatedAt: cachedResult ? rowsWrittenAt : 0,
     // One automatic retry on transient failure (cell-edge blip, Vercel edge
     // hiccup). After the retry fails, the query settles into error state
     // and the UI shows the stale-data indicator (previous fetch's grid
