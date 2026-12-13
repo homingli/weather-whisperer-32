@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { LanguageProvider } from '@/contexts/LanguageProvider';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RainfallMap } from './RainfallMap';
 import { writeNowcastCache } from '@/lib/nowcastCache';
@@ -111,6 +111,23 @@ describe('RainfallMap mount gate', () => {
     await report(observer, true);
     expect(await screen.findByTestId('rainfall-map-inner')).toBeInTheDocument();
     expect(observer.disconnect).toHaveBeenCalled();
+  });
+
+  it('desktop: a Tab key opens the gate before the card is scrolled to', async () => {
+    // Tab moves focus without scrolling, and the gated card has nothing
+    // focusable: on a short window a keyboard user could never bring the map
+    // into the margin. Other keys do not open it.
+    stubIntersectionObserver();
+    renderMap();
+    await settle();
+
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    await settle();
+    expect(screen.queryByTestId('rainfall-map-inner')).not.toBeInTheDocument();
+
+    await userEvent.tab();
+
+    expect(await screen.findByTestId('rainfall-map-inner')).toBeInTheDocument();
   });
 
   it('mobile deck: mount alone opens the gate, no observer is created', async () => {
