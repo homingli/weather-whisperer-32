@@ -9,7 +9,7 @@ The application persists the following to `localStorage`:
 - `weather-rq-cache-v1`: React Query cache persisted via `@tanstack/query-persist-client-core` (512 KB cap, 30-min `maxAge`, `buster: 'v1'`). Bridges page reloads without triggering a cold-fetch spinner.
 - `weather-units`: preferred unit system, `'metric'` (default: °C / km/h / mm) or `'us'` (°F / mph / in). Read at `UnitsContext` mount, written on toggle.
 - `weather-font-size`: UI text scale (`'small' | 'medium'` (default) `| 'large'`), applied as a percentage root font-size. Read at `FontSizeContext` mount, written on change.
-- `weather-nowcast-cache-v2`: schema-versioned (`v3`), LZString-compressed sparse rain-only `CellRow[]` snapshot of the HKO gridded rainfall nowcast. Read at mount to skip the "Load Map" prompt when fresh (15-min TTL).
+- `weather-nowcast-cache-v2`: schema-versioned (`v3`), LZString-compressed sparse rain-only `CellRow[]` snapshot of the HKO gridded rainfall nowcast. Read at mount to skip the "Load Map" prompt when fresh (15-min TTL). Only the mounted map keeps it fresh (`HEAD` probe → `touchNowcastCache`); a session that never approaches the map lets it lapse, so the next start shows the prompt again.
 - `weather-egg-holiday-toast`: `yyyy-MM-dd` date string of the last HK public holiday that triggered the confetti toast (at most once per holiday).
 
 Persisted React Query entries include the weather payload, local nowcast crop, and the holiday list (`['holidays', 'HK', year]`, `staleTime: Infinity` — the data is immutable per year, so it refetches at most once per persistence window; failures fall back to a bundled snapshot).
