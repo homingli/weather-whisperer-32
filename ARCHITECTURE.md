@@ -169,7 +169,7 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
 - `src/hooks/`: React hooks
   - `useCitySearch.ts`: Open-Meteo Geocoding API autocomplete
   - `useIsMobile.ts`: single refcounted `matchMedia` (max-width: 1080px) listener shared by Index and both map components — replaces three duplicate MediaQueryList listeners
-  - `useMapMountGate.ts`: mount gate for both nowcast map shells. ANDs the shell's `mount` prop (default true; Index flips it from the deck's slide-change event on mobile, where the deck clips off-screen slides, or from a keydown inside the deck for keyboard navigation) with a viewport gate on desktop — an `IntersectionObserver` on the map area with a 200px bottom margin that opens on first approach, and opens at once when the observer is unavailable.
+  - `useMapMountGate.ts`: mount gate for both nowcast map shells. ANDs the shell's `mount` prop (default true; Index flips it from the deck's slide-change event on mobile, where the deck clips off-screen slides, or from a keydown inside the deck for keyboard navigation) with a viewport gate on desktop — an `IntersectionObserver` on the map area with a 200px bottom margin that opens on first approach, or on the first Tab keydown (keyboard focus moves without scrolling, so a gated card with nothing focusable could never scroll into the margin), and opens at once when the observer is unavailable.
   - `useKeySequence.ts`: key-sequence detector (powers the `c-c-f-f` holiday confetti trigger)
   - `useLocateCity.ts`: shared "use my location" flow — browser geolocation → reverse geocode → city swap, with toast/error states
   - `useNextHoliday.ts`: React Query wrapper over the Nager.Date holiday fetch and next-holiday computation in the city's timezone
@@ -419,7 +419,7 @@ Timeouts throw → trigger React Query retry. No `Cache-Control` headers set or 
 `weather-last-known-v2` is the new persistence layer. The app reads it synchronously on mount, clears it on city switch, and overwrites it on every successful `fetchWeather` call. The envelope's `cityId` (lat/lon rounded to 2 decimal places) prevents cross-city paint. A schema version mismatch or parse error causes a silent drop rather than a crash.
 
 ## Testing strategy
-The project uses **Vitest** with jsdom. Coverage is split across layers (**694 tests**, 58 files):
+The project uses **Vitest** with jsdom. Coverage is split across layers (**695 tests**, 58 files):
 - **Unit tests** (lib/):
   - `src/lib/weather.test.ts` (2): Open-Meteo client parsing, WMO weather-code mapping, recent-cities helpers.
   - `src/lib/weather/hko-codes.test.ts` (15): WMO weather-code descriptions and icons.
@@ -448,7 +448,7 @@ The project uses **Vitest** with jsdom. Coverage is split across layers (**694 t
   - `src/components/WeatherAlerts.test.tsx` (12): HKO warning rendering, modal open/close, warning detail display, cancellation filter (mixed-case + uppercase `CANCEL`), live-fixture replay of the 2026-07-31 cancelled amber rainstorm regression (EN + TC), TC/rainstorm signal icons, pulse animation.
   - `src/components/WeatherBanners.test.tsx` (8), `src/components/SettingsMenu.test.tsx` (24).
   - `src/components/CitySearch.test.tsx` (7), `src/components/FeedbackDialog.test.tsx` (10), `src/components/HolidayBadge.test.tsx` (6), `src/components/MobileSwiperDeck.test.tsx` (4).
-  - `src/components/RainfallMap.test.tsx` (6): mount-gate shell — inner held back while `mount` is false and mounted when true, desktop observer opens once on approach then stops observing, mobile deck gate opens on `mount` alone, "Load Map" prompt kept without a cached nowcast.
+  - `src/components/RainfallMap.test.tsx` (7): mount-gate shell — inner held back while `mount` is false and mounted when true, desktop observer opens once on approach then stops observing, mobile deck gate opens on `mount` alone, "Load Map" prompt kept without a cached nowcast.
   - `src/components/MSCRainfallMap.test.tsx` (1): inner map waits for mount before rendering.
   - `src/components/HolidayConfetti.test.tsx` (7): hidden at playKey 0, burst + auto-hide after the 6s window, replay on increment (including mid-burst remount), reduced-motion users get nothing mounted.
   - `src/pages/NotFound.test.tsx` (6): 404 page rendering, programmatic focus on h1.
