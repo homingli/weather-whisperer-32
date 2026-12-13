@@ -260,7 +260,8 @@ const Index = () => {
   //
   // Charts — `deckArmed`. The slides hold their skeletons until the earliest
   // of an interaction on the deck (capture handlers on the wrapper below), a
-  // glance-strip tap that jumps the deck, or idle once weather data is in.
+  // glance-strip tap that jumps the deck, or idle once weather data is in —
+  // a timer on Safari, which ships no requestIdleCallback.
   const [deckArmed, setDeckArmed] = useState(false);
   const armDeck = useCallback(() => setDeckArmed(true), []);
   useEffect(() => {
@@ -270,7 +271,7 @@ const Index = () => {
       const id = window.requestIdleCallback(arm, { timeout: TIMING.DECK_ARM_IDLE_TIMEOUT_MS });
       return () => window.cancelIdleCallback(id);
     }
-    const id = setTimeout(arm, TIMING.DECK_ARM_IDLE_TIMEOUT_MS);
+    const id = setTimeout(arm, TIMING.DECK_ARM_FALLBACK_MS);
     return () => clearTimeout(id);
   }, [isMobile, weather, deckArmed]);
 
