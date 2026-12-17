@@ -55,6 +55,13 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/): each
   the fixed chart geometry.
 
 ### Changed
+- **Charts and maps load late, app paints first.** The hourly and 7-day
+  charts and both nowcast maps used to mount inside the start-up task,
+  competing with the hero card for the main thread. They first hold
+  skeletons until the deck is touched, a glance chip jumps to them, or the
+  main thread goes idle; both maps mount only as their card is approached
+  (IntersectionObserver / deck slide / Tab key), and a fresh-cache start
+  skips the "Load Map" prompt entirely. (Ported from the mobile line, v0.8.9.)
 - **Smoother long sessions on mid-range phones.** The sun-time pair used
   to change identity every minute, forcing the hero card and the hourly
   chart through a full Recharts reconciliation each minute even though
