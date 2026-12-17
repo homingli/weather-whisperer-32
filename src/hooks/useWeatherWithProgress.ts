@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { fetchWeather } from '@/lib/weather-manager';
 import { WeatherData } from '@/lib/weather';
@@ -9,6 +9,19 @@ import { makeCityId, readLastKnownWeather } from '@/lib/weather/storage';
 export type LoadStatus = 'idle' | 'fetching' | 'success' | 'error';
 export type LoadService = 'openMeteo' | 'hko';
 export type LoadProgress = Record<LoadService, LoadStatus>;
+
+/**
+ * Failure state of a payload: fast retry cadence when any source has
+ * failed, or when the data is a fully cached fallback. Pure so the query's
+ * `staleTime`/`refetchInterval` callbacks and the exported `hasFailure`
+ * derivation all answer from the same source of truth.
+ */
+function hasSourceFailure(data: WeatherData | undefined): boolean {
+  if (!data) return false;
+  const omOk = data.sources?.om?.ok !== false;
+  const hkoOk = data.sources?.hko?.ok !== false;
+  return !omOk || !hkoOk || !!data.isFallback;
+}
 
 /**
  * Wraps React Query for weather data with:
@@ -27,7 +40,6 @@ export function useWeatherWithProgress(
     openMeteo: 'idle',
     hko: 'idle',
   });
-  const [hasFailure, setHasFailure] = useState(false);
 
   // Cold-start seed: read the last-known snapshot synchronously on first
   // render and whenever the city changes. PersistQueryClient restoration
@@ -40,6 +52,9 @@ export function useWeatherWithProgress(
     return readLastKnownWeather(cityId)?.data;
   }, [latitude, longitude]);
 
+  // Failure cadence derived during render (was: state + sync-in-effect
+  // update). The query reads the same predicate lazily via its option
+  // callbacks, so cadence tracks the live payload without a state round-trip.
   const query = useQuery<WeatherData, Error, WeatherData, readonly unknown[]>({
     queryKey: ['weather-unified', language, latitude, longitude],
     queryFn: async () => {
@@ -57,14 +72,23 @@ export function useWeatherWithProgress(
       );
     },
     enabled: latitude !== undefined && longitude !== undefined,
-    refetchInterval: hasFailure ? TIMING.REFETCH_ON_FAILURE_MS : TIMING.REFETCH_INTERVAL_MS,
-    staleTime: hasFailure ? TIMING.REFETCH_ON_FAILURE_MS : TIMING.STALE_TIME_MS,
+    refetchInterval: (q) => hasSourceFailure(q.state.data)
+      ? TIMING.REFETCH_ON_FAILURE_MS
+      : TIMING.REFETCH_INTERVAL_MS,
+    staleTime: (q) => hasSourceFailure(q.state.data)
+      ? TIMING.REFETCH_ON_FAILURE_MS
+      : TIMING.STALE_TIME_MS,
     placeholderData: keepPreviousData,
     initialData,
     // Treat cold-start snapshot as immediately stale so the background fetch
     // fires without waiting for `staleTime` to elapse.
     initialDataUpdatedAt: initialData ? 0 : undefined,
   });
+
+  const hasFailure = useMemo(
+    () => hasSourceFailure(query.data),
+    [query.data],
+  );
 
   // Augment cached-but-failed data with `fallbackSource: 'cache'`. When the
   // query is in error state but data exists (i.e. the rendered payload came
@@ -79,20 +103,6 @@ export function useWeatherWithProgress(
       fallbackSource: 'cache',
     };
   }, [query.data, query.error]);
-
-  // Track fallback/failure state so subsequent refreshes retry faster.
-  useEffect(() => {
-    if (query.data) {
-      // Trigger fast cadence when any source has failed, or when the data is
-      // a fully cached fallback. Relaxes back to healthy cadence on success.
-      const omOk = query.data.sources?.om?.ok !== false;
-      const hkoOk = query.data.sources?.hko?.ok !== false;
-      const allOk = omOk && hkoOk;
-      setHasFailure(!allOk || !!query.data.isFallback);
-    } else {
-      setHasFailure(false);
-    }
-  }, [query.data]);
 
   return { ...query, data, loadProgress, hasFailure };
 }
