@@ -370,7 +370,11 @@ export default function RainfallMapInner({
       );
     },
     initialData: cachedResult ?? undefined,
-    initialDataUpdatedAt: cachedResult ? Date.now() : 0,
+    // No explicit initialDataUpdatedAt: when initialData is present, query-core
+    // defaults the anchor to the fetch moment (Date.now() at query creation —
+    // its own clock, outside render), which is exactly the mount-time anchor
+    // the explicit value used to provide. Call Date.now() here directly and
+    // the React compiler (rightly) rejects the impure render read.
     // One automatic retry on transient failure (cell-edge blip, Vercel edge
     // hiccup). After the retry fails, the query settles into error state
     // and the UI shows the stale-data indicator (previous fetch's grid
@@ -390,13 +394,24 @@ export default function RainfallMapInner({
   );
   const { t } = useLanguage();
 
-  useEffect(() => {
+  // A freshly parsed grid resets the timeline to step 0. Render-phase
+  // adjustment on the grid identity (was: effect + synchronous setState).
+  const [lastGrid, setLastGrid] = useState(grid);
+  if (lastGrid !== grid) {
+    setLastGrid(grid);
     if (stepCount > 0) setActiveStepIndex(0);
-  }, [data, stepCount]);
+  }
 
   useAutoplayStep(isPlaying, stepCount, () => {
     setActiveStepIndex((prevIndex) => (prevIndex + 1) % stepCount);
   });
+
+  // Lock the map while rainfall grid data is still being fetched; unlock once
+  // the CSV is parsed and the cells are on screen. This prevents the user from
+  // panning/zooming a blank basemap that would mislead them about coverage.
+  // Declared before the viewport effect below consumes mapRef — the compiler
+  // flags lexical use-before-declaration even inside effect bodies.
+  const { mapRef, handleMapRef } = useMapLockRef(!!data && !isLoading);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -419,18 +434,15 @@ export default function RainfallMapInner({
         viewportInit.current = true;
       }
     }
-  }, [userLocation, dataBounds]);
+    // mapRef is a stable ref object from useMapLockRef — listed for the
+    // exhaustive-deps check, never changes identity.
+  }, [userLocation, dataBounds, mapRef]);
 
   // Slow-network chip: when the initial fetch takes >10 s, surface a
   // "Slow connection" message above the determinate bar so the user knows
   // the spinner isn't stuck. Cleared when isLoading flips false (success
   // OR failure → error overlay / stale indicator takes over).
   const isSlow = useSlowFlag(isLoading);
-
-  // Lock the map while rainfall grid data is still being fetched; unlock once
-  // the CSV is parsed and the cells are on screen. This prevents the user from
-  // panning/zooming a blank basemap that would mislead them about coverage.
-  const { mapRef, handleMapRef } = useMapLockRef(!!data && !isLoading);
 
   // Manual step selection (slider or label click) pauses autoplay, matching
   // the MSC map.

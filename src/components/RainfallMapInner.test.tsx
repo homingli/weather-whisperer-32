@@ -22,10 +22,6 @@ vi.mock('./MapLibreMap', () => ({
 
 const HEADER = 'UpdateTime,EndTime,Latitude,Longitude,Value_mm';
 
-function row(lat: number, lon: number, value: number, endTime = '202609171600'): string {
-  return `202609171530,${endTime},${lat.toFixed(3)},${lon.toFixed(3)},${value.toFixed(2)}`;
-}
-
 /** Small valid payload: 1 step, 2 wet cells → buildRainGrid succeeds. */
 function wetCsv(updateTimeField = '202609171530', endTime = '202609171600'): string {
   return [

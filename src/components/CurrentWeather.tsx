@@ -1,4 +1,5 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
+import { useMinuteTick } from "@/hooks/useMinuteTick";
 import { CurrentWeather as CurrentWeatherType, HourlyForecast, DailyForecast, getWeatherIconNode, weatherDescriptionKey, getHKOIconNode, hkoDescriptionKey } from "@/lib/weather";
 import type { HeadlineInfo } from "@/lib/weather";
 import type { LucideIcon } from "lucide-react";
@@ -599,19 +600,11 @@ function SunCycleProgress({
   needsUmbrella?: boolean;
 }) {
   const { language, t } = useLanguage();
-  const [now, setNow] = useState(() => Date.now());
-
-  // Re-tick every minute so the marker stays current — the strip must flip
-  // from day to night exactly at sunrise/sunset even between data refreshes.
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(id);
-  }, []);
-
-  // Rebase immediately when new location data arrives.
-  useEffect(() => {
-    setNow(Date.now());
-  }, [sunrise, sunset, nextSunrise, timezone]);
+  // Minute-quantized wall clock (shared store). Reading live time per render
+  // keeps the marker current — the strip flips day/night at sunrise/sunset
+  // within its minute granularity — and a location change re-renders with
+  // the fresh value directly, no rebase state needed.
+  const now = useMinuteTick();
 
   const sunriseDate = toValidSunDate(sunrise);
   const sunsetDate = toValidSunDate(sunset);
