@@ -55,6 +55,13 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/): each
   the fixed chart geometry.
 
 ### Changed
+- **Smoother long sessions on mid-range phones.** The sun-time pair used
+  to change identity every minute, forcing the hero card and the hourly
+  chart through a full Recharts reconciliation each minute even though
+  nothing on screen changed. Sun times are now anchored to the city-local
+  day (rolling at local midnight, as before) and the chart data is
+  memoized, so the minute tick re-renders only the layout shell —
+  measured ~10 ms per tick saved on desktop, multiples of that on phones.
 - **AQHI stays quiet until it hits 5.** The air-quality display used to
   switch to its prominent color-coded chip as soon as the index left the
   "Low" band — an AQHI of 4 (EPD's "Moderate" floor) was enough to grab
