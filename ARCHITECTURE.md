@@ -70,13 +70,12 @@
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                       Service Worker (cross-session)                         │
 │                                                                             │
-│   Workbox runtime caching (web PWA) — six buckets, per-rule strategy/TTL:   │
+│   Workbox runtime caching (web PWA) — five buckets, per-rule strategy/TTL:  │
 │   • 'api-cache' NetworkFirst 24h: api.open-meteo.com, geocoding-api.        │
 │     open-meteo.com, data.weather.gov.hk, nominatim.openstreetmap.org        │
 │   • 'msc-tile-cache' SWR 1h: geo.weather.gc.ca (MSC nowcast tiles)          │
 │   • 'carto-basemap-cache' CacheFirst 7d: basemaps.cartocdn.com              │
 │   • 'hko-proxy-cache' SWR 30min: /hko-data/* (local-origin proxy)           │
-│   • 'nowcast-full-cache' SWR 30min: /api/nowcast?mode=full (GET only)       │
 │   • 'aqhi-proxy-cache' NetworkFirst 1h: /aqhi-rss/* (local-origin proxy)    │
 │   (Native Capacitor builds set selfDestroying SW and run no worker.)        │
 │                                                                             │
@@ -117,7 +116,7 @@
 1. **localStorage last-known snapshot.** Schema-versioned envelope at `weather-last-known-v2`. Read synchronously at mount, used as React Query `initialData` with `initialDataUpdatedAt: 0` so the background fetch fires immediately. Cleared on city switch; overwritten on every successful fetch.
 2. **React Query persister.** Full QueryClient serialized to localStorage via `@tanstack/query-persist-client-core` (key: `weather-rq-cache-v1`, 512 KB cap). Kicks in on tab reload to avoid the post-reload FetchingStatus flash.
 3. **React Query.** Per-tab in-memory, the single source of truth at runtime. `staleTime` and `refetchInterval` collapse to 1 min when any source has failed. The hook augments cached-but-failed data with `fallbackSource: 'cache'`.
-4. **Service worker.** Workbox runtime caching across six buckets on web (handlers and TTLs per rule; see Service worker section). Native Capacitor builds emit a `selfDestroying` worker and run no SW. Survives tab close; not a service worker update.
+4. **Service worker.** Workbox runtime caching across five buckets on web (handlers and TTLs per rule; see Service worker section). Native Capacitor builds emit a `selfDestroying` worker and run no SW. Survives tab close; not a service worker update.
 5. **Browser cache.** HTTP-level `Cache-Control`, where the origin sends it.
 6. **localStorage user prefs.** Language, theme, default city, recent cities.
 
@@ -386,7 +385,7 @@ Retries are **coarse-grained**: each one re-runs the entire `queryFn`, including
 All non-2xx responses throw and are retried equally. Manual `refetch()` does not reset `failureCount` or `retryDelay`. On full failure the React Query retry kicks in; the localStorage snapshot keeps the UI populated so the user sees the red offline banner instead of an error message.
 
 #### Service worker (persistent, cross-session, web PWA only)
-Configured in `vite.config.ts` via `vite-plugin-pwa` (Workbox). Native Capacitor builds (`CAPACITOR_BUILD=1`) set `selfDestroying: true` so the APK ships no active service worker. On web, six cache buckets exist, each rule with `purgeOnQuotaError: true` and `cacheableResponse: statuses [0, 200]`:
+Configured in `vite.config.ts` via `vite-plugin-pwa` (Workbox). Native Capacitor builds (`CAPACITOR_BUILD=1`) set `selfDestroying: true` so the APK ships no active service worker. On web, five cache buckets exist, each rule with `purgeOnQuotaError: true` and `cacheableResponse: statuses [0, 200]`:
 
 | Bucket | Pattern | Strategy | Entries / TTL | Rationale |
 |---|---|---|---|---|
@@ -394,7 +393,6 @@ Configured in `vite.config.ts` via `vite-plugin-pwa` (Workbox). Native Capacitor
 | `msc-tile-cache` | geo.weather.gc.ca (MSC nowcast tiles) | StaleWhileRevalidate | 200 / 1h | Cached tiles paint instantly while revalidating; 1h matches GeoMet freshness |
 | `carto-basemap-cache` | basemaps.cartocdn.com | CacheFirst | 300 / 7d | Versioned/immutable tiles — the largest repeat-visit cost |
 | `hko-proxy-cache` | `/hko-data/*` (local-origin proxy) | StaleWhileRevalidate | 50 / 30min | Instant map paint; TTL pinned to `NOWCAST_REFETCH_INTERVAL_MS` so stale nowcast is evicted |
-| `nowcast-full-cache` | `/api/nowcast?mode=full` (`GET` only) | StaleWhileRevalidate | 20 / 30min | Cached sparse rain grid paints instantly while revalidating |
 | `aqhi-proxy-cache` | `/aqhi-rss/*` (local-origin proxy) | NetworkFirst | 10 / 1h | EPD publishes hourly; fresh when online, last-known reading offline |
 
 The two proxy buckets exist for dev/prod parity: in dev the Vite proxy rewrites `/hko-data/*` and `/aqhi-rss/*`; in prod Vercel rewrites do (`vercel.json`). Either way the browser-visible URL is the local origin, so the SW can cache the response.
@@ -442,7 +440,7 @@ Timeouts throw → trigger React Query retry. No `Cache-Control` headers set or 
 `weather-last-known-v2` is the new persistence layer. The app reads it synchronously on mount, clears it on city switch, and overwrites it on every successful `fetchWeather` call. The envelope's `cityId` (lat/lon rounded to 2 decimal places) prevents cross-city paint. A schema version mismatch or parse error causes a silent drop rather than a crash.
 
 ## Testing strategy
-The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: true`). Coverage is split across layers (**735 tests**, 60 files on `mobile`):
+The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: true`). Coverage is split across layers (**743 tests**, 61 files on `mobile`):
 - **Unit tests** (lib/):
   - `src/lib/weather.test.ts` (2), `src/lib/weather/hko-codes.test.ts` (15), `src/lib/weather/storage.test.ts` (13), `src/lib/weather/deep-link.test.ts` (12): Open-Meteo client/WMO codes, recent-cities/last-known storage, shared-location deep links.
   - `src/lib/hko-weather.test.ts` (47), `src/lib/hko-aqhi.test.ts` (19): PSR helpers, station/district lookup, bounds, HKO icons, warning helpers, EPD AQHI RSS parsing.
@@ -450,7 +448,7 @@ The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: tru
   - `src/lib/solar-times.test.ts` (13): NOAA sunrise/sunset math, DST-aware `getZoneOffsetMinutes`, polar day/night handling.
   - `src/lib/devWarningSimulator.test.ts` (14): simulated warnings CRUD, baseline nonce bumping, dev-only isolation.
   - `src/lib/units.test.ts` (29), `src/lib/parsers.test.ts` (25), `src/lib/share-forecast.test.ts` (26), `src/lib/rain-start.test.ts` (22), `src/lib/nowcastLocal.test.ts` (7): unit conversions, tolerant API parsers, daily & hourly share messages + deep links, rain-start merge/verdict (`0.2 mm` floor), cropped local nowcast fetch.
-  - `src/lib/rainfallGrid.test.ts` (14), `src/lib/rainfallGeoJson.test.ts` (3), `src/lib/nowcastCache.test.ts` (17), `src/lib/msc-wms.test.ts` (21), `src/lib/msc-prefetch.test.ts` (16), `src/lib/sw-observability.test.ts` (13), `src/lib/carto.test.ts` (1), `src/lib/holidays/nextHoliday.test.ts` (13).
+  - `src/lib/rainfallGrid.test.ts` (14), `src/lib/rainfallGeoJson.test.ts` (3), `src/lib/nowcastCache.test.ts` (17), `src/lib/msc-wms.test.ts` (21), `src/lib/msc-prefetch.test.ts` (16), `src/lib/sw-observability.test.ts` (13), `src/lib/carto.test.ts` (1), `src/lib/holidays/nextHoliday.test.ts` (13), `src/lib/nowcastSwRoute.test.ts` (4): no SW route matches the nowcast GET; SW route patterns stay whitelisted; api-cache HKO clause stays NetworkFirst.
   - `src/lib/native-http.test.ts` (7), `src/lib/widget-bridge.test.ts` (33): Capacitor native HTTP helper and Android widget payload builder/fixture schema validation.
   - `src/lib/__fixtures__/`: live HKO `warnsum` response snapshots (EN + TC, captured 2026-07-31). Used by `WeatherAlerts.test.tsx` to lock the uppercase `CANCEL` regression against the real API shape.
 - **Hook tests** (hooks/):
@@ -458,7 +456,7 @@ The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: tru
 - **Context tests** (contexts/):
   - `src/contexts/LanguageContext.test.tsx` (12), `src/contexts/ThemeContext.test.tsx` (9), `src/contexts/UnitsContext.test.tsx` (6), `src/contexts/FontSizeContext.test.tsx` (7).
 - **Component & page tests** (components/, pages/):
-  - `src/components/CurrentWeather.test.tsx` (46), `src/components/HourlyForecast.test.tsx` (13), `src/components/DailyForecast.test.tsx` (5), `src/components/ShareForecastButton.test.tsx` (3), `src/components/LocalClock.test.tsx` (4), `src/components/AtAGlance.test.tsx` (13), `src/components/RainStartBanner.test.tsx` (15), `src/components/OfflineIndicator.test.tsx` (5), `src/components/WeatherAlerts.test.tsx` (12), `src/components/WeatherBanners.test.tsx` (10), `src/components/SettingsMenu.test.tsx` (24), `src/components/CitySearch.test.tsx` (7), `src/components/FeedbackDialog.test.tsx` (10), `src/components/HolidayBadge.test.tsx` (6), `src/components/HolidayConfetti.test.tsx` (7), `src/components/MobileSwiperDeck.test.tsx` (4), `src/components/MapLibreMap.test.tsx` (2), `src/components/RainfallMap.test.tsx` (7), `src/components/RainfallMapInner.test.tsx` (2), `src/components/MSCRainfallMap.test.tsx` (1), `src/pages/NotFound.test.tsx` (6).
+  - `src/components/CurrentWeather.test.tsx` (46), `src/components/HourlyForecast.test.tsx` (13), `src/components/DailyForecast.test.tsx` (5), `src/components/ShareForecastButton.test.tsx` (3), `src/components/LocalClock.test.tsx` (4), `src/components/AtAGlance.test.tsx` (13), `src/components/RainStartBanner.test.tsx` (15), `src/components/OfflineIndicator.test.tsx` (5), `src/components/WeatherAlerts.test.tsx` (12), `src/components/WeatherBanners.test.tsx` (10), `src/components/SettingsMenu.test.tsx` (24), `src/components/CitySearch.test.tsx` (7), `src/components/FeedbackDialog.test.tsx` (10), `src/components/HolidayBadge.test.tsx` (6), `src/components/HolidayConfetti.test.tsx` (7), `src/components/MobileSwiperDeck.test.tsx` (4), `src/components/MapLibreMap.test.tsx` (2), `src/components/RainfallMap.test.tsx` (7), `src/components/RainfallMapInner.test.tsx` (6), `src/components/MSCRainfallMap.test.tsx` (1), `src/pages/NotFound.test.tsx` (6).
 - **Integration tests**:
   - `src/test/Integration.test.tsx` (1): composes `CurrentWeather` + `HourlyForecast` with providers and fake timers.
   - `src/test/RechartsRender.test.tsx` (2): no-mock Recharts smoke — the real hourly `ComposedChart` renders in jsdom.
