@@ -34,7 +34,7 @@ export const HourlyForecast = memo(({ forecast, sunTimes, timezone, cityName, sh
   const { units } = useUnits();
   const root = useRef<HTMLDivElement>(null);
 
-  const hoursData = forecast.slice(0, 8);
+  const hoursData = useMemo(() => forecast.slice(0, 8), [forecast]);
   const locale = appLocale(language);
 
   // Format time in the city's timezone
@@ -46,7 +46,10 @@ export const HourlyForecast = memo(({ forecast, sunTimes, timezone, cityName, sh
     });
   }, [timezone, locale]);
 
-  const chartData = hoursData.map((hour, index) => ({
+  // Memoized so a re-render with unchanged inputs (e.g. the per-minute
+  // Index tick) hands ComposedChart a stable data identity instead of
+  // triggering a full axis/series reconciliation for identical output.
+  const chartData = useMemo(() => hoursData.map((hour, index) => ({
     time: (hour.time instanceof Date) ? hour.time.getTime() : new Date(hour.time).getTime(),
     displayTime: index === 0 ? t('hourly.now') : formatTimeInTimezone(hour.time instanceof Date ? hour.time : new Date(hour.time)),
     // In US mode, plot in °F / mph so the temperature line traces the
@@ -70,7 +73,7 @@ export const HourlyForecast = memo(({ forecast, sunTimes, timezone, cityName, sh
     windGust: hour.windGust != null ? (units === 'us' ? kmhToMph(hour.windGust) : hour.windGust) : undefined,
     windDirection: hour.windDirection,
     isDay: hour.isDay,
-  }));
+  })), [hoursData, formatTimeInTimezone, t, units]);
 
   // An hour whose forecast gust reaches Beaufort 7 territory shades the
   // chart for that span (see strongGustAreas below); the exact values live

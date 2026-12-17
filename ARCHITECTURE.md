@@ -183,7 +183,7 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
   - `usePersistedEnum.ts`: localStorage-backed enum state hook shared by Theme, Units, and FontSize providers
   - `usePwaInstall.ts`: Tracks `beforeinstallprompt` and provides an `install()` helper
   - `useSelectedCity.ts`: City init (incl. deep-link query params), geo-swap, persistence wrapper
-  - `useSunTimes.ts`: minute-bucketed locally computed `todaySun` / `tomorrowSun` via `solar-times.ts`
+  - `useSunTimes.ts`: locally computed `todaySun` / `tomorrowSun` via `solar-times.ts`, keyed on a city-local day anchor so identities stay stable across minute ticks (rolls at the location's local midnight or on a city/timezone change)
   - `useWeatherWithProgress.ts`: `useQuery` wrapper with `loadProgress` per-source status, faster retry on failure
   - `useWarningChangeDetector.ts`: HKO warning set changes between polls (detects added/removed warnings)
 - `src/lib/`: Core business logic and integrations
@@ -442,7 +442,7 @@ Timeouts throw → trigger React Query retry. No `Cache-Control` headers set or 
 `weather-last-known-v2` is the new persistence layer. The app reads it synchronously on mount, clears it on city switch, and overwrites it on every successful `fetchWeather` call. The envelope's `cityId` (lat/lon rounded to 2 decimal places) prevents cross-city paint. A schema version mismatch or parse error causes a silent drop rather than a crash.
 
 ## Testing strategy
-The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: true`). Coverage is split across layers (**729 tests**, 59 files on `mobile`):
+The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: true`). Coverage is split across layers (**735 tests**, 60 files on `mobile`):
 - **Unit tests** (lib/):
   - `src/lib/weather.test.ts` (2), `src/lib/weather/hko-codes.test.ts` (15), `src/lib/weather/storage.test.ts` (13), `src/lib/weather/deep-link.test.ts` (12): Open-Meteo client/WMO codes, recent-cities/last-known storage, shared-location deep links.
   - `src/lib/hko-weather.test.ts` (47), `src/lib/hko-aqhi.test.ts` (19): PSR helpers, station/district lookup, bounds, HKO icons, warning helpers, EPD AQHI RSS parsing.
@@ -454,7 +454,7 @@ The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: tru
   - `src/lib/native-http.test.ts` (7), `src/lib/widget-bridge.test.ts` (33): Capacitor native HTTP helper and Android widget payload builder/fixture schema validation.
   - `src/lib/__fixtures__/`: live HKO `warnsum` response snapshots (EN + TC, captured 2026-07-31). Used by `WeatherAlerts.test.tsx` to lock the uppercase `CANCEL` regression against the real API shape.
 - **Hook tests** (hooks/):
-  - `src/hooks/useWarningChangeDetector.test.ts` (18), `src/hooks/useNextHoliday.test.tsx` (4), `src/hooks/useKeySequence.test.tsx` (10), `src/hooks/useSelectedCity.test.ts` (7), `src/hooks/usePersistedEnum.test.ts` (4).
+  - `src/hooks/useWarningChangeDetector.test.ts` (18), `src/hooks/useNextHoliday.test.tsx` (4), `src/hooks/useKeySequence.test.tsx` (10), `src/hooks/useSelectedCity.test.ts` (7), `src/hooks/usePersistedEnum.test.ts` (4), `src/hooks/useSunTimes.test.tsx` (6).
 - **Context tests** (contexts/):
   - `src/contexts/LanguageContext.test.tsx` (12), `src/contexts/ThemeContext.test.tsx` (9), `src/contexts/UnitsContext.test.tsx` (6), `src/contexts/FontSizeContext.test.tsx` (7).
 - **Component & page tests** (components/, pages/):
