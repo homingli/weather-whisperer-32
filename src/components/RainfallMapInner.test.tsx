@@ -1,30 +1,64 @@
-// Tests for the rain map's freshness gate in the queryFn: the HEAD probe
-// carries a one-off param (no HTTP cache can answer it with a stale
-// Last-Modified), a probe-confirmed change or probe failure busts browser +
-// edge caches on the download GET, a probe-confirmed unchanged file skips
-// the download entirely (HML-43), and an ambient cold start (no previous
-// data) uses the plain URL so the CDN's HKO shielding stays intact.
+// Two suites share this file:
+//
+// 1. "cached rows" — the localStorage snapshot must count as fresh by its
+//    cache write time, not by mount time: the inner can mount long after
+//    the shell read the cache (mount gate), and a start-up snapshot must
+//    not pose as freshly written.
+//
+// 2. "freshness gate" — the queryFn's HEAD probe carries a one-off param
+//    (no HTTP cache can answer it with a stale Last-Modified), a
+//    probe-confirmed change or probe failure busts browser + edge caches
+//    on the download GET, a probe-confirmed unchanged file skips the
+//    download entirely (HML-43), and an ambient cold start (no previous
+//    data) uses the plain URL so the CDN's HKO shielding stays intact.
 //
 // MapLibreMap is stubbed (jsdom has no WebGL canvas); the assertions are on
 // the fetch calls the queryFn makes, not on painted tiles.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LanguageProvider } from '@/contexts/LanguageProvider';
 import { ThemeProvider } from '@/contexts/ThemeProvider';
+import { UnitsProvider } from '@/contexts/UnitsProvider';
+import { act, render } from '@testing-library/react';
 import RainfallMapInner from './RainfallMapInner';
+import { TIMING } from '@/lib/constants';
+import type { NowcastCacheRead } from '@/lib/nowcastCache';
 import { parseRainfallCSVText, buildRainGrid, type RainGrid } from '@/lib/rainfallGrid';
 
 vi.mock('./MapLibreMap', () => ({
   MapLibreMap: () => <div data-testid="maplibre-stub" />,
 }));
 
-const HEADER = 'UpdateTime,EndTime,Latitude,Longitude,Value_mm';
+// --- cached-rows fixtures -------------------------------------------------
 
-function row(lat: number, lon: number, value: number, endTime = '202609171600'): string {
-  return `202609171530,${endTime},${lat.toFixed(3)},${lon.toFixed(3)},${value.toFixed(2)}`;
+function renderInner(cachedAt: number) {
+  const cached: NowcastCacheRead = {
+    cachedAt,
+    rows: [{ endTime: '2026-12-13 08:00', lat: 22.3, lon: 114.17, value: 1.5 }],
+    updateTime: '2026-12-13 08:00',
+    // No Last-Modified: the queryFn skips its HEAD probe and goes to the GET,
+    // so one fetch call is the whole "stale on mount" signal.
+    lastModified: 0,
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ThemeProvider>
+        <LanguageProvider>
+          <UnitsProvider>
+            <RainfallMapInner initialNowcast={cached} />
+          </UnitsProvider>
+        </LanguageProvider>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
 }
+
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+// --- freshness-gate fixtures ----------------------------------------------
+
+const HEADER = 'UpdateTime,EndTime,Latitude,Longitude,Value_mm';
 
 /** Small valid payload: 1 step, 2 wet cells → buildRainGrid succeeds. */
 function wetCsv(updateTimeField = '202609171530', endTime = '202609171600'): string {
@@ -55,6 +89,34 @@ function seedPrev(queryClient: QueryClient) {
     { updatedAt: Date.now() - 16 * 60 * 1000 },
   );
 }
+
+// --- suites ----------------------------------------------------------------
+
+describe('RainfallMapInner cached rows', () => {
+  it('treats rows written inside the TTL as fresh: no fetch on mount', async () => {
+    const fetchSpy = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    renderInner(Date.now() - 1000);
+    await settle();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('refetches on mount when the rows are older than the TTL', async () => {
+    // The inner can mount long after the shell read the cache (mount gate):
+    // the rows must count as stale, not as freshly written at mount time.
+    const fetchSpy = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    renderInner(Date.now() - TIMING.NOWCAST_CACHE_TTL_MS - 1000);
+    await settle();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+});
 
 describe('RainfallMapInner freshness gate', () => {
   let fetchMock: ReturnType<typeof vi.fn>;

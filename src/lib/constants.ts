@@ -164,6 +164,15 @@ export const TIMING = {
   THEME_AUTO_TICK_MS: 5 * 60 * 1000,
   /** Rainfall timeline autoplay step interval */
   RAINFALL_AUTOPLAY_MS: 1500,
+  /** Mobile deck: cap on the idle wait before the two off-screen chart slides
+   *  mount, once weather data is in. Bounds requestIdleCallback, which fires
+   *  at the first idle moment — usually long before this. */
+  DECK_ARM_IDLE_TIMEOUT_MS: 3000,
+  /** The same wait on engines without requestIdleCallback. Safari and iOS
+   *  ship it only behind a flag, so every iPhone session pays this in full as
+   *  a flat timer; it is shorter than the idle cap because nothing is waiting
+   *  for an idle moment that never comes. */
+  DECK_ARM_FALLBACK_MS: 1500,
   /** How long a load must hold before the nowcast map surfaces the
    *  slow-connection chip (so the spinner doesn't read as stuck). */
   NOWCAST_SLOW_CHIP_MS: 10_000,

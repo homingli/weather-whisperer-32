@@ -65,8 +65,8 @@ A thin strip above the at-a-glance row (both mobile and desktop layouts) answeri
 - Covers Hong Kong and the Pearl River Delta (Shenzhen, Guangzhou, Macau, Zhuhai; extends into Guangdong, China)
 - Forecast step controls sit directly above the map: Play/Pause button, the active `Forecast Step` label (formatted HH:MM), the timeline slider, and clickable per-step buttons.
 - Map follows underneath with the active timestep's color-bucketed GeoJSON overlay
-- MSC GeoMet (Meteorological Service of Canada, Vancouver) rainfall tile layer via WMS, rendered through `MSCRainfallMap`
-- Carto basemap support for vector tiles when `VITE_CARTO_API_KEY` is set
+- MSC GeoMet (Meteorological Service of Canada, Vancouver) rainfall tile layer via WMS, rendered through `MSCRainfallMap` (auto-loads without a prompt once its card is approached)
+- Carto vector/raster basemap support (`VITE_CARTO_API_KEY` required in production builds; keyless/raster fallback in dev)
 - Precise ending timestamps are derived from raw CSV `endTime` values
 - User location blue pin marker with automatic map zoom to data extent
 - Scroll wheel zoom, double-click zoom, and zoom controls
