@@ -172,6 +172,7 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
   - `useOnlineStatus.ts`: Returns `true` while the browser reports offline (consumed by `OfflineIndicator`)
   - `usePwaInstall.ts`: Tracks `beforeinstallprompt` and provides an `install()` helper
   - `useSelectedCity.ts`: City init, geo-swap, persistence wrapper
+  - `useSunTimes.ts`: locally computed `todaySun` / `tomorrowSun` via `solar-times.ts`, keyed on a city-local day anchor so identities stay stable across minute ticks (rolls at the location's local midnight or on a city/timezone change)
   - `useWeatherWithProgress.ts`: `useQuery` wrapper with `loadProgress` per-source status, faster retry on failure
   - `useWarningChangeDetector.ts`: HKO warning set changes between polls (detects added/removed warnings)
 - `src/lib/`: Core business logic and integrations
@@ -414,7 +415,7 @@ Timeouts throw → trigger React Query retry. No `Cache-Control` headers set or 
 `weather-last-known-v2` is the new persistence layer. The app reads it synchronously on mount, clears it on city switch, and overwrites it on every successful `fetchWeather` call. The envelope's `cityId` (lat/lon rounded to 2 decimal places) prevents cross-city paint. A schema version mismatch or parse error causes a silent drop rather than a crash.
 
 ## Testing strategy
-The project uses **Vitest** with jsdom. Coverage is split across layers (**578 tests**, 45 files):
+The project uses **Vitest** with jsdom. Coverage is split across layers (**687 tests**, 56 files):
 - **Unit tests** (lib/):
   - `src/lib/weather.test.ts` (2): Open-Meteo client parsing, WMO weather-code mapping, recent-cities helpers.
   - `src/lib/weather/hko-codes.test.ts` (15): WMO weather-code descriptions and icons.
@@ -429,6 +430,7 @@ The project uses **Vitest** with jsdom. Coverage is split across layers (**578 t
   - `src/hooks/useWarningChangeDetector.test.ts` (18): diff semantics, baseline reset on `resetKey`, case-insensitive `CANCEL` filtering, `Reissue` no-diff.
   - `src/hooks/useNextHoliday.test.tsx` (4): holiday fetch + next-holiday computation.
   - `src/hooks/useKeySequence.test.tsx` (10): sequence match within the gap, gap/wrong-key resets with first-key restart, repeat + modifier + focused-input guards, case-insensitive keys, disabled binds no listener.
+  - `src/hooks/useSunTimes.test.tsx` (6): identity stable across minute ticks, rolls at the city-local midnight, rolls on city change, null without a city, device-offset fallback.
 - **Context tests** (contexts/):
   - `src/contexts/LanguageContext.test.tsx` (12), `src/contexts/ThemeContext.test.tsx` (8), `src/contexts/UnitsContext.test.tsx` (6), `src/contexts/FontSizeContext.test.tsx` (7).
 - **Component tests** (components/):

@@ -8,4 +8,5 @@
 - Preconnect/dns-prefetch hints for external APIs and basemap tiles
 - Shared `Intl.DateTimeFormat` cache (`src/lib/utils.ts`) avoids per-render formatter construction
 - `LocalClock` isolates the per-tick re-render so the rest of the current-weather card stays referentially stable. The tick interval adapts to the displayed precision: 1s while seconds are visible on `sm+`, 60s when dropped below `sm`; it re-binds on viewport changes via `matchMedia`
+- The `useSunTimes` minute tick keeps cheap identities stable: it keys its pair on a city-local day anchor (rolls at the location's local midnight, not each minute) and `HourlyForecast` memoizes its chart data, so the tick re-renders only the Index shell while the memo'd hero card and Recharts chart bail out instead of reconciling identical output every minute
 - All diagnostic logging no-ops in production builds (gated on `import.meta.env.PROD`)
