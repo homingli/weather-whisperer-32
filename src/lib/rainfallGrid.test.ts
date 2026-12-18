@@ -44,6 +44,35 @@ describe('parseRainfallCSVText', () => {
     const result = parseRainfallCSVText(csv);
     expect(result.rows.length).toBe(1);
   });
+
+  // A fully dry HKO publish (all 0.00) must still carry its update time:
+  // callers use it to resolve the payload as valid-but-dry (grid null)
+  // instead of misreading it as a fetch failure (RainfallMapInner).
+  it('carries updateTime even when every row is dry', () => {
+    const csv = [
+      'Updated,Ending,Latitude,Longitude,Value',
+      '202605171600,202605171630,22.31,114.17,0.00',
+      '202605171600,202605171630,22.30,114.17,0.00',
+    ].join('\n');
+
+    const result = parseRainfallCSVText(csv);
+    expect(result.rows.length).toBe(0);
+    expect(result.updateTime).toBe('2026-05-17 16:00');
+  });
+
+  it('returns an empty updateTime when no row has a valid stamp', () => {
+    // Garbage body (captive portal, truncated file): no 12-char first
+    // column anywhere → callers treat this as malformed, not dry.
+    const csv = [
+      '<html><body>',
+      'short,row',
+      ',,,,',
+    ].join('\n');
+
+    const result = parseRainfallCSVText(csv);
+    expect(result.rows.length).toBe(0);
+    expect(result.updateTime).toBe('');
+  });
 });
 
 describe('buildRainGrid', () => {

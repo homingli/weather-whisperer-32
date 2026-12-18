@@ -245,6 +245,14 @@ export function parseRainfallCSVText(csvText: string): {
     if (!line) continue;
     const parts = line.split(',');
     if (parts.length < 5) continue;
+    // UpdateTime is read from the first schema-valid row regardless of its
+    // value: HKO stamps every row with the same publish time, so a fully
+    // dry payload (all 0.00 — every row dies at the value filter below)
+    // must still carry its update time. Callers use it to tell "valid but
+    // dry" apart from a malformed body (see RainfallMapInner).
+    if (!updateTime && parts[0] && parts[0].length >= 12) {
+      updateTime = parseUpdateTime(parts[0]);
+    }
     const value = parseFloat(parts[4]);
     if (Number.isNaN(value) || value <= 0) continue;
     const lat = parseFloat(parts[2]);
@@ -252,9 +260,6 @@ export function parseRainfallCSVText(csvText: string): {
     if (Number.isNaN(lat) || Number.isNaN(lon)) continue;
     const endTime = parts[1];
     if (!endTime) continue;
-    if (!updateTime && parts[0] && parts[0].length >= 12) {
-      updateTime = parseUpdateTime(parts[0]);
-    }
     rows.push({ endTime, lat, lon, value });
   }
   return { rows, updateTime };

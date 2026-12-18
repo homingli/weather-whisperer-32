@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
+import { CloudRain, RefreshCw } from 'lucide-react';
 import { useLanguage, formatString } from '@/contexts/LanguageContext';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { PRD_BOUNDS } from '@/lib/hko-weather';
@@ -22,7 +22,10 @@ import {
 import { useAutoplayStep, useSlowFlag, useBasemapDark, useMapLockRef } from '@/hooks/useNowcastMap';
 
 interface NowcastResult {
-  grid: RainGrid;
+  /** null = well-formed payload with zero rain cells (a dry nowcast —
+   *  valid data, same contract as nowcastLocal.ts's crop). The map renders
+   *  the basemap with the no-rain chip instead of an error overlay. */
+  grid: RainGrid | null;
   updateTime: string;
   lastModified: number;
 }
@@ -77,6 +80,18 @@ const withOneOffParam = (url: string, param: string): string =>
 /** Query cache key, hoisted so queryFn's freshness probe can read the
  * previous result through queryClient.getQueryData. */
 const NOWCAST_QUERY_KEY = ['hkoGriddedRainfallNowcast'] as const;
+
+/** Shared parse→cache→result tail for both fetch paths (stream,
+ * no-stream fallback). A well-formed payload with zero rain cells resolves
+ * as a valid dry result (grid null) rather than an error — on a rainless
+ * day HKO publishes all-zero rows, and surfacing that as a fetch failure
+ * made "no rain" indistinguishable from "not fetching". Only a body without
+ * a usable update time (truncated, non-CSV, captive portal) throws. */
+function finishNowcastParse(parsed: ReturnType<typeof parseRainfallCSVText>, lastModified: number): NowcastResult {
+  if (!parsed.updateTime) throw new Error('Malformed nowcast payload: no update time');
+  scheduleCacheWrite(parsed.rows, parsed.updateTime, lastModified);
+  return { grid: buildRainGrid(parsed.rows), updateTime: parsed.updateTime, lastModified };
+}
 
 const fetchRainfallNowcast = async (
   bustCaches: boolean,
@@ -166,16 +181,13 @@ const fetchRainfallNowcast = async (
       }
 
       const csvText = new TextDecoder().decode(allChunks);
-      const parsed = parseRainfallCSVText(csvText);
       // Persist the sparse parsed rows for next mount (15-min TTL; ~10×
       // smaller than the raw CSV since 98.8% of rows are 0.00). Deferred to
       // an idle slot so the React commit that releases the map lock isn't
       // blocked. writeNowcastCache is still exported for tests that want
-      // immediate persistence.
-      scheduleCacheWrite(parsed.rows, parsed.updateTime, lastModified);
-      const grid = buildRainGrid(parsed.rows);
-      if (!grid) throw new Error('No rain cells in nowcast payload');
-      return { grid, updateTime: parsed.updateTime, lastModified };
+      // immediate persistence. (The write itself lives in
+      // finishNowcastParse, shared with the no-stream fallback path.)
+      return finishNowcastParse(parseRainfallCSVText(csvText), lastModified);
     }
 
     // Fallback: no ReadableStream (very old browsers only — HKO always sends
@@ -183,11 +195,7 @@ const fetchRainfallNowcast = async (
     // .text() exposes no chunk boundary, so it cannot be re-armed mid-body —
     // a body slower than one full stall window trips the abort here.
     const csvText = await response.text();
-    const parsed = parseRainfallCSVText(csvText);
-    scheduleCacheWrite(parsed.rows, parsed.updateTime, lastModified);
-    const grid = buildRainGrid(parsed.rows);
-    if (!grid) throw new Error('No rain cells in nowcast payload');
-    return { grid, updateTime: parsed.updateTime, lastModified };
+    return finishNowcastParse(parseRainfallCSVText(csvText), lastModified);
   } finally {
     clearTimeout(stallTimerId);
     detachExternal?.();
@@ -589,6 +597,24 @@ export default function RainfallMapInner({
             title={t('nowcast.legend')}
             bands={RAINFALL_BANDS.map(({ color, label }) => ({ color, label }))}
           />
+        )}
+
+        {/* No-rain chip: valid data arrived but nothing is drawn — either the
+            whole payload is dry (grid null) or every cell in the active step
+            is under the 0.2 mm trace floor (empty feature collection). Without
+            this, both cases render as a bare basemap that is impossible to
+            tell apart from a fetch failure. Non-blocking, same pattern as the
+            MSC map's no-precipitation chip. */}
+        {!isLoading && data && !error && (!grid || rainfallGeoJson?.features.length === 0) && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="no-rain-chip"
+            className="absolute bottom-4 left-4 z-400 flex items-center gap-2 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs text-muted-foreground"
+          >
+            <CloudRain className="w-3.5 h-3.5 shrink-0" />
+            <span>{grid ? t('nowcast.traceOnly') : t('nowcast.noRainDetected')}</span>
+          </div>
         )}
       </div>
     </div>
