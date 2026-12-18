@@ -8,6 +8,6 @@
 - Minified production build via Vite
 - Preconnect/dns-prefetch hints for external APIs and basemap tiles
 - Shared `Intl.DateTimeFormat` cache (`src/lib/utils.ts`) avoids per-render formatter construction
-- `LocalClock` isolates the per-minute re-render so the rest of the current-weather card stays referentially stable: displays `HH:MM` on all viewports, aligns its timer to the next minute boundary, and re-syncs immediately on `visibilitychange`
+- `LocalClock` isolates the per-minute re-render so the rest of the current-weather card stays referentially stable: displays `HH:MM` on all viewports. Its timer lives in the shared `useMinuteNow` hook (minute-aligned first tick, `visibilitychange` wake re-sync) — the sun-cycle strip consumes the same hook, so its countdown flips on the same wall clock as the HH:MM display instead of a private, misphased interval
 - The per-minute tick keeps cheap identities stable: `useSunTimes` keys its pair on a city-local day anchor (rolls at the location's local midnight, not each minute) and `HourlyForecast` memoizes its chart data, so the tick re-renders only the Index shell while the memo'd hero card and Recharts chart bail out instead of reconciling identical output every minute
 - All diagnostic logging no-ops in production builds (gated on `import.meta.env.PROD`)

@@ -1,5 +1,6 @@
-import { memo, useState, useEffect } from "react";
+import { memo } from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useMinuteNow } from "@/hooks/useMinuteNow";
 import { formatInTimezone, appLocale } from "@/lib/utils";
 
 interface LocalClockProps {
@@ -7,53 +8,22 @@ interface LocalClockProps {
   timezone?: string;
 }
 
-const MINUTE_MS = 60_000;
-
 /**
- * LocalClock — owns the per-tick state for the date/time display.
+ * LocalClock — the HH:MM + date display.
  *
- * Extracted from CurrentWeather so the rest of the card stays referentially stable
- * (useMemo, Intl.DateTimeFormat instances via the shared cache) while only this
- * small subtree re-renders each tick.
+ * The timer itself lives in `useMinuteNow` so the sun-cycle strip follows
+ * the exact same tick spec (minute-aligned first tick, visibilitychange
+ * wake rebuild) from one implementation. Only this small subtree re-renders
+ * per tick; the rest of the header stays referentially stable.
  *
  * A weather forecast is minute-accurate at best, so the clock shows HH:MM
  * (no seconds, on any viewport) and ticks once a minute — 60× fewer
- * re-renders than a seconds display. The first tick is aligned to the next
- * minute boundary so the displayed minute flips exactly when the wall clock
- * does, not 0–59s after mount.
- *
- * Background tabs throttle timers, so on every wake (visibilitychange) the
- * display is refreshed immediately and the timer chain is torn down and
- * rebuilt — re-aligned to the minute boundary instead of ticking a stale
- * phase for up to a minute.
+ * re-renders than a seconds display.
  */
 export const LocalClock = memo(({ timezone }: LocalClockProps) => {
   const { language } = useLanguage();
-  const [currentTime, setCurrentTime] = useState(new Date());
-  const [wakeCount, setWakeCount] = useState(0);
-
-  useEffect(() => {
-    const onVisibilityChange = () => {
-      if (document.visibilityState !== 'visible') return;
-      setCurrentTime(new Date());
-      setWakeCount((c) => c + 1);
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, []);
-
-  useEffect(() => {
-    let intervalId: ReturnType<typeof setInterval> | undefined;
-    const initialDelay = Math.max(0, MINUTE_MS - (Date.now() % MINUTE_MS));
-    const timeoutId = setTimeout(() => {
-      setCurrentTime(new Date());
-      intervalId = setInterval(() => setCurrentTime(new Date()), MINUTE_MS);
-    }, initialDelay);
-    return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-      if (intervalId) clearInterval(intervalId);
-    };
-  }, [wakeCount]);
+  const nowMs = useMinuteNow();
+  const currentTime = new Date(nowMs);
 
   const locale = appLocale(language);
   const hour12 = language !== 'tc';
