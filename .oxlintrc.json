@@ -20,7 +20,8 @@
   "ignorePatterns": [
     "dist",
     "android",
-    "ios"
+    "ios",
+    "brag-output"
   ],
   "overrides": [
     {

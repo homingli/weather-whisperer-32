@@ -1,0 +1,6 @@
+#!/bin/sh
+# Local CI gate — runs before every `git push`.
+# Full gate costs ~4s (lint 0.2s + typecheck 0.4s + 729 tests 3.1s),
+# so it runs everything instead of trying to scope to changed files.
+# Enable once per clone: git config core.hooksPath .githooks
+npm run ci
