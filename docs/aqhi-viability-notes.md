@@ -1,6 +1,6 @@
 # AQHI card — viability notes (issue #99 spike)
 
-> **Status: Shipped.** AQHI is live in production (merged to `main` and `mobile`; see `src/lib/hko-aqhi.ts` and `src/components/CurrentWeather.tsx`, with the HML-9 quiet-shelf threshold at AQHI ≤ 4). The notes below preserve the original Sep 2026 spike investigation.
+> **Status: Shipped.** AQHI is live in production (merged to `main` and `mobile`; see `src/lib/hko-aqhi.ts` and `src/components/AqhiChip.tsx`, with the HML-9 quiet-shelf threshold at AQHI ≤ 4). The notes below preserve the original Sep 2026 spike investigation.
 
 Original spike branch: `explore/aqhi-viability`. Status at spike close: **viable, with three caveats** — the data source, transport, parsing, pipeline, and UI slot are all proven below.
 
@@ -19,10 +19,11 @@ A working vertical slice, all tests green (`440 passing`):
   it to `current`. Covers both the merged path and the HKO-only fallback path.
 - `src/lib/weather-manager.ts` — the both-live merge rebuilds `current` from
   Open-Meteo, so AQHI fields are re-attached explicitly there.
-- `src/components/CurrentWeather.tsx` — `AqhiChip` full widget (mirrors
+- `src/components/AqhiChip.tsx` — `AqhiChip` full widget (mirrors
   `UvChip`: value + colored EPD band label + five-segment band bar) and a
   quiet chip when AQHI ≤ 4 (HML-9: one above EPD's Low band — the full
   color-coded chip is reserved for 5+). Renders only when data exists.
+  Band table lives in `src/lib/weatherBands.ts`.
 - `vercel.json` + `vite.config.ts` — same-origin `/aqhi-rss/*` proxy (Vercel
   rewrite in prod, Vite dev proxy in dev), the same pattern as `/hko-data/*`,
   plus a service-worker NetworkFirst rule (1h, matches EPD publish cadence).
