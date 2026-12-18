@@ -166,7 +166,16 @@ export function MapLibreMap({ center, zoom, minZoom, maxZoom, dark, ariaLabel, i
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !rainfall) return;
+    if (!map) return;
+    // Wet→dry transition: an absent rainfall must REMOVE the overlay, not
+    // just skip the install — otherwise the last wet cells stay painted
+    // under the no-rain chip when a refetch resolves a dry (grid-null)
+    // payload. Remove-if-exists, mirroring the msc-wms install.
+    if (!rainfall) {
+      if (map.getLayer('hko-rainfall')) map.removeLayer('hko-rainfall');
+      if (map.getSource('hko-rainfall')) map.removeSource('hko-rainfall');
+      return;
+    }
     const install = () => {
       if (map.getSource('hko-rainfall')) (map.getSource('hko-rainfall') as maplibregl.GeoJSONSource).setData(rainfall as never);
       else {

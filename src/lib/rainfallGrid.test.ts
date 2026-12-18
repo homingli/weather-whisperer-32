@@ -73,6 +73,20 @@ describe('parseRainfallCSVText', () => {
     expect(result.rows.length).toBe(0);
     expect(result.updateTime).toBe('');
   });
+
+  // Length alone is not parseability: a 16-char alphanumeric first column in
+  // a schema-valid row must not yield a bogus non-empty stamp that callers
+  // would trust as the valid-dry marker.
+  it('rejects a non-digit first column even when the row parses', () => {
+    const csv = [
+      'Updated,Ending,Latitude,Longitude,Value',
+      'garbage-with-commas,202605171630,22.31,114.17,0.00',
+    ].join('\n');
+
+    const result = parseRainfallCSVText(csv);
+    expect(result.rows.length).toBe(0);
+    expect(result.updateTime).toBe('');
+  });
 });
 
 describe('buildRainGrid', () => {
