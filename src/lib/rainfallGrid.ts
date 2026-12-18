@@ -221,8 +221,11 @@ export function formatHHMM(endTime: string): string {
 
 // Parse the HKO update-time field from the first row's first column.
 // Format: "YYYYMMDDHHmm" (e.g. "202605171600"). Returns "" if not parseable.
+// Must start with 12 digits: length alone would let comma-bearing garbage
+// (captive-portal body, truncated row) produce a bogus non-empty stamp that
+// callers then trust as a valid-dry marker.
 export function parseUpdateTime(field: string): string {
-  if (!field || field.length < 12) return '';
+  if (!field || !/^\d{12}/.test(field)) return '';
   return `${field.substring(0, 4)}-${field.substring(4, 6)}-${field.substring(6, 8)} ${field.substring(8, 10)}:${field.substring(10, 12)}`;
 }
 

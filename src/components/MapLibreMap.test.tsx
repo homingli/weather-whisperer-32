@@ -86,6 +86,18 @@ const { FakeMap, FakeMarker, instances } = vi.hoisted(() => {
       this.layers.push(spec);
     }
 
+    getLayer(id: string) {
+      return this.layers.find((l) => l.id === id);
+    }
+
+    removeLayer(id: string) {
+      this.layers = this.layers.filter((l) => l.id !== id);
+    }
+
+    removeSource(id: string) {
+      this.sources.delete(id);
+    }
+
     on() {}
     once() {}
     off() {}
@@ -223,5 +235,19 @@ describe('MapLibreMap rainfall overlay wiring', () => {
     rerender(<MapLibreMap {...baseProps} rainfall={second} />);
     expect(source?.setDataCalls).toEqual([second]);
     expect(map.layers.filter((l) => l.id === 'hko-rainfall')).toHaveLength(1);
+  });
+
+  it('rainfall → undefined removes the overlay (wet→dry refetch)', () => {
+    // Rain ends mid-session: the next nowcast refetch resolves a dry
+    // (grid-null) payload, the prop flips to undefined. The overlay must be
+    // torn down — stale wet cells under the "no rain" chip would be the
+    // exact misread the chip exists to fix.
+    const { rerender } = render(<MapLibreMap {...baseProps} rainfall={fc(1.5)} />);
+    const map = asMap(instances[0]);
+    expect(map.getSource('hko-rainfall')).not.toBeNull();
+
+    rerender(<MapLibreMap {...baseProps} rainfall={undefined} />);
+    expect(map.getSource('hko-rainfall')).toBeNull();
+    expect(map.getLayer('hko-rainfall')).toBeFalsy();
   });
 });
