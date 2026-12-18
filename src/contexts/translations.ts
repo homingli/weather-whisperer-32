@@ -301,6 +301,10 @@ export const translations: Record<Language, Record<string, string>> = {
     'nowcast.staleTitle': 'Using last known nowcast',
     'nowcast.staleDesc': 'Refresh failed. Showing the previous forecast — try again when connection is stable.',
     'nowcast.loadingSlow': 'Slow connection — fetching nowcast data',
+    // Valid payload with nothing drawn: fully dry, or every cell under the
+    // 0.2 mm trace floor. Distinguishes "no rain" from a fetch failure.
+    'nowcast.noRainDetected': 'No rain detected right now',
+    'nowcast.traceOnly': 'Only trace rain (< 0.2 mm) — too light to show',
 
     // MSC (Vancouver) nowcast — GeoMet WMS. Step controls / loading / error
     // states reuse nowcast.*; these keys are MSC-specific (D-006).
@@ -686,6 +690,10 @@ export const translations: Record<Language, Record<string, string>> = {
     'nowcast.staleTitle': '正在使用上次預報',
     'nowcast.staleDesc': '刷新失敗，正在顯示先前的雨量預報 — 網絡穩定後請重試。',
     'nowcast.loadingSlow': '網絡較慢 — 正在下載雨量預報',
+    // 有效數據但地圖上沒有繪製任何雨量：全境乾燥，或所有格子低於 0.2 毫米追跡下限。
+    // 用於區分「沒有雨水」與「載入失敗」。
+    'nowcast.noRainDetected': '現時沒有偵測到雨水',
+    'nowcast.traceOnly': '只有微量雨水（低於 0.2 毫米），太輕未能顯示',
 
     // MSC（溫哥華）預報 — GeoMet WMS。步驟控制／載入／錯誤狀態沿用 nowcast.*，以下為 MSC 專用鍵（D-006）。
     'msc.legendTitle': '降水強度',
