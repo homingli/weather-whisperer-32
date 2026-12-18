@@ -1,6 +1,7 @@
 import { useMemo, useCallback, lazy, Suspense, useEffect, useState, useRef } from 'react';
 import { CurrentWeather } from '@/components/CurrentWeather';
 import type { MobileSwiperDeckHandle } from '@/components/MobileSwiperDeck';
+import type { HourlyForecast } from '@/lib/weather';
 
 import { FetchingStatus } from '@/components/FetchingStatus';
 import { LocalClock } from '@/components/LocalClock';
@@ -80,6 +81,11 @@ const PLACEHOLDER_CURRENT = {
   isDay: false,
   weatherCode: 3,
 };
+
+// Stable stand-in for a missing hourly payload. A fresh `[]` literal per
+// render would defeat memo() on CurrentWeather (its umbrella check keys on
+// the array identity) — same rationale as PLACEHOLDER_CURRENT above.
+const EMPTY_HOURLY: HourlyForecast[] = [];
 
 // Mobile deck slide indices — must match the child order passed to
 // MobileSwiperDeck below (0 = current weather, 1 = hourly, 2 = 7-day,
@@ -556,7 +562,7 @@ const Index = () => {
                       <CurrentWeather
                         compact
                         weather={weather.current ?? PLACEHOLDER_CURRENT}
-                        hourlyForecast={weather.hourly || []}
+                        hourlyForecast={EMPTY_HOURLY}
                         dailyForecast={weather?.daily?.[0]}
                         sunrise={todaySun.sunrise}
                         sunset={todaySun.sunset}
@@ -569,7 +575,7 @@ const Index = () => {
                           skeleton until the deck is armed (deckArmed). */}
                       {deckArmed ? (
                         <Suspense fallback={HOURLY_SLIDE_FALLBACK}>
-                          <HourlyForecast forecast={weather.hourly || []} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
+                          <HourlyForecast forecast={EMPTY_HOURLY} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
                         </Suspense>
                       ) : HOURLY_SLIDE_FALLBACK}
 
@@ -632,7 +638,7 @@ const Index = () => {
                   <div className="space-y-6">
                     <CurrentWeather
                       weather={weather.current ?? PLACEHOLDER_CURRENT}
-                      hourlyForecast={weather.hourly || []}
+                      hourlyForecast={EMPTY_HOURLY}
                       dailyForecast={weather?.daily?.[0]}
                       sunrise={todaySun.sunrise}
                       sunset={todaySun.sunset}
@@ -660,7 +666,7 @@ const Index = () => {
                   {/* Secondary Row: Split Forecasts */}
                   <div ref={dailySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 items-stretch">
                     <Suspense fallback={<Skeleton className="h-[300px] rounded-xl bg-muted/20" />}>
-                      <HourlyForecast forecast={weather.hourly || []} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
+                      <HourlyForecast forecast={EMPTY_HOURLY} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
                     </Suspense>
 
                     <Suspense fallback={<Skeleton className="h-[300px] rounded-xl bg-muted/20" />}>
