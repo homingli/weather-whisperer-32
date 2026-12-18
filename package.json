@@ -10,11 +10,13 @@
     "lint": "oxlint --max-warnings 24",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest",
+    "ci": "npm run lint && npm run typecheck && npm test -- --run",
     "preview": "vite preview",
     "audit:viewports": "node scripts/audit/audit-viewports.mjs",
     "cap:sync": "CAPACITOR_BUILD=1 pnpm build && cap sync android",
-    "apk": "pnpm run cap:sync && cd android && ./gradlew assembleDebug",
-    "apk:release": "pnpm run cap:sync && cd android && ./gradlew assembleRelease",
+    "cap:clean": "rm -rf android/app/src/main/assets/public",
+    "apk": "pnpm run cap:sync && cd android && ./gradlew assembleDebug && cd .. && pnpm run cap:clean",
+    "apk:release": "pnpm run cap:sync && cd android && ./gradlew assembleRelease && cd .. && pnpm run cap:clean",
     "icons": "capacitor-assets generate --android"
   },
   "engines": {

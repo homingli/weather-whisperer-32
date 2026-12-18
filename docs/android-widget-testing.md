@@ -106,6 +106,7 @@ To confirm which bundle the WebView is really running:
 
 ```sh
 adb logcat -v brief | grep -o 'https://localhost/assets/index-[^ ]*\.js'
+# `cap:clean` removes the synced assets after an APK build — `pnpm run cap:sync` regenerates them
 ls android/app/src/main/assets/public/assets/index-*.js   # what the APK ships
 ```
 

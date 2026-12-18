@@ -61,6 +61,8 @@ pnpm run apk
 
 That builds the web assets, syncs them into the native shell, and runs `gradlew assembleDebug`; the debug APK lands at `android/app/build/outputs/apk/debug/weather-whisperer-v<version>-dev.<sha>.apk` (and `pnpm run apk:release` builds `android/app/build/outputs/apk/release/weather-whisperer-v<version>.apk`, where `version` = `versionName` in `android/app/build.gradle`). The sync step also regenerates the gitignored `capacitor-cordova-android-plugins/` directory that `android/settings.gradle` includes, so it must run at least once on a fresh clone before any gradle command.
 
+Once gradle has packaged the APK, the synced copy of the web bundle (`android/app/src/main/assets/public/`) is deleted (`cap:clean`) — it's regenerated on every sync and only security scanners pick it up in between. Run `pnpm run cap:sync` before any bare `./gradlew` or Android Studio build, or the APK will ship without web assets.
+
 ## Documentation
 
 - [Architecture](./ARCHITECTURE.md) — data flow, project structure, testing strategy
