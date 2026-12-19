@@ -3,6 +3,9 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 // Named HTTP-method exports — the Web fetch-style contract the Vercel Node
 // runtime honours (same as api/feedback.ts). Aliased for brevity.
 import { GET as handler, HEAD as headHandler } from './nowcast';
+// The map's real client parser: the dry-day cases below are a contract
+// between this function's output and whatever RainfallMapInner makes of it.
+import { parseRainfallCSVText } from '../src/lib/rainfallGrid';
 
 /** One synthetic HKO nowcast row: UpdateTime, EndTime, Lat, Lon, Value. */
 function row(lat: number, lon: number, value: number, endTime = '202609171630'): string {
@@ -185,6 +188,46 @@ describe('api/nowcast', () => {
       expect(lines).toHaveLength(4);
       expect(lines[3]).toBe('');
       expect(body).toContain('9.00'); // no crop box: the far row survives
+    });
+
+    it('stamps a fully-dry stream with its first valid row so the map reads "dry", not "failed"', async () => {
+      // Every cell in the domain is 0.00. Without a stamped row the response
+      // is header-only, the client parser finds no UpdateTime, and the map
+      // shows its fetch-failure overlay on every rainless day.
+      fetchMock.mockResolvedValueOnce(new Response(streamOf([
+        HEADER + '\n',
+        'garbage\n',                    // not schema-valid — never the stamp
+        row(22.30, 114.20, 0) + '\n',
+        row(22.40, 114.30, 0) + '\n',   // later zero rows stay dropped
+      ]), { status: 200 }));
+
+      const res = await runFull();
+      const body = await res.text();
+      expect(body).toBe([HEADER, row(22.30, 114.20, 0)].join('\n') + '\n');
+
+      const parsed = parseRainfallCSVText(body);
+      expect(parsed.updateTime).not.toBe('');
+      expect(parsed.rows).toEqual([]);
+    });
+
+    it('forwards a dry first row next to later rain, and the client drops it', async () => {
+      fetchMock.mockResolvedValueOnce(new Response(streamOf([
+        HEADER + '\n',
+        row(22.30, 114.20, 0) + '\n',
+        row(22.40, 114.30, 2.0) + '\n',
+        row(22.50, 114.40, 0) + '\n',
+      ]), { status: 200 }));
+
+      const body = await runFull().then(r => r.text());
+      expect(body.split('\n').filter(Boolean)).toEqual([
+        HEADER,
+        row(22.30, 114.20, 0),
+        row(22.40, 114.30, 2.0),
+      ]);
+
+      const parsed = parseRainfallCSVText(body);
+      expect(parsed.updateTime).not.toBe('');
+      expect(parsed.rows.map(r => r.value)).toEqual([2.0]);
     });
 
     it('needs no coords and ignores stray ones so the CDN key stays global', async () => {
