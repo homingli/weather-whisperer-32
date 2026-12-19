@@ -4,6 +4,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <script>
+    // Pre-paint theme: ThemeProvider applies `dark` in a passive effect, so a
+    // dark session would paint light until React runs. `theme-resolved` is the
+    // last theme the provider computed — the best guess for `auto`. Mirrors
+    // initialResolvedTheme() in ThemeProvider.tsx; keep both in step.
+    (function () {
+      var dark = false;
+      try {
+        var mode = localStorage.getItem('theme-mode');
+        var resolved = mode === 'light' || mode === 'dark'
+          ? mode
+          : localStorage.getItem('theme-resolved');
+        if (resolved !== 'light' && resolved !== 'dark') {
+          resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        dark = resolved === 'dark';
+      } catch (e) {
+        dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      }
+      if (dark) document.documentElement.classList.add('dark');
+    })();
+  </script>
   <title>Weather Forecast - Current Conditions &amp; 7-Day Outlook</title>
   <meta name="description"
     content="Check current weather, temperature, rain chance, hourly and 7-day forecasts for any city worldwide.">

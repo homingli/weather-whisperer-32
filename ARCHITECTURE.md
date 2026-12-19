@@ -106,9 +106,10 @@
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                        localStorage (prefs + cold-start seed)                │
 │                                                                             │
-│   weather-language · theme-mode · weather-units · weather-font-size ·       │
-│   weather-default-city · weather-recent-cities · weather-last-known-v2 ·    │
-│   weather-rq-cache-v1 · weather-nowcast-cache-v2 · weather-egg-holiday-toast│
+│   weather-language · theme-mode · theme-resolved · weather-units ·          │
+│   weather-font-size · weather-default-city · weather-recent-cities ·        │
+│   weather-last-known-v2 · weather-rq-cache-v1 · weather-nowcast-cache-v2 ·  │
+│   weather-egg-holiday-toast                                                 │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -430,6 +431,7 @@ Timeouts throw → trigger React Query retry. No `Cache-Control` headers set or 
 | `weather-recent-cities` | Recent cities (max 3, MRU) for settings menu |
 | `weather-language` | User language preference (`'en' \| 'tc'`) |
 | `theme-mode` | User theme preference (`'light' \| 'dark' \| 'auto'`) |
+| `theme-resolved` | Last theme `ThemeProvider` resolved (`'dark' \| 'light'`). Read by the pre-paint script in `index.html` so a dark session paints dark before React runs |
 | `weather-units` | Preferred unit system (`'metric' \| 'us'`) |
 | `weather-font-size` | UI text scale (`'small' \| 'medium' \| 'large'`) |
 | `weather-last-known-v2` | Schema-versioned plain JSON envelope of the last successful weather fetch. Cold-start seed for instant first paint |
@@ -440,7 +442,7 @@ Timeouts throw → trigger React Query retry. No `Cache-Control` headers set or 
 `weather-last-known-v2` is the new persistence layer. The app reads it synchronously on mount, clears it on city switch, and overwrites it on every successful `fetchWeather` call. The envelope's `cityId` (lat/lon rounded to 2 decimal places) prevents cross-city paint. A schema version mismatch or parse error causes a silent drop rather than a crash.
 
 ## Testing strategy
-The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: true`). Coverage is split across layers (**743 tests**, 61 files on `mobile`):
+The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: true`). Coverage is split across layers (**760 tests**, 63 files on `mobile`):
 - **Unit tests** (lib/):
   - `src/lib/weather.test.ts` (2), `src/lib/weather/hko-codes.test.ts` (15), `src/lib/weather/storage.test.ts` (13), `src/lib/weather/deep-link.test.ts` (12): Open-Meteo client/WMO codes, recent-cities/last-known storage, shared-location deep links.
   - `src/lib/hko-weather.test.ts` (47), `src/lib/hko-aqhi.test.ts` (19): PSR helpers, station/district lookup, bounds, HKO icons, warning helpers, EPD AQHI RSS parsing.
@@ -454,7 +456,7 @@ The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: tru
 - **Hook tests** (hooks/):
   - `src/hooks/useWarningChangeDetector.test.ts` (18), `src/hooks/useNextHoliday.test.tsx` (4), `src/hooks/useKeySequence.test.tsx` (10), `src/hooks/useSelectedCity.test.ts` (7), `src/hooks/usePersistedEnum.test.ts` (4), `src/hooks/useSunTimes.test.tsx` (6).
 - **Context tests** (contexts/):
-  - `src/contexts/LanguageContext.test.tsx` (12), `src/contexts/ThemeContext.test.tsx` (9), `src/contexts/UnitsContext.test.tsx` (6), `src/contexts/FontSizeContext.test.tsx` (7).
+  - `src/contexts/LanguageContext.test.tsx` (12), `src/contexts/ThemeContext.test.tsx` (10), `src/contexts/UnitsContext.test.tsx` (6), `src/contexts/FontSizeContext.test.tsx` (7).
 - **Component & page tests** (components/, pages/):
   - `src/components/CurrentWeather.test.tsx` (46), `src/components/HourlyForecast.test.tsx` (13), `src/components/DailyForecast.test.tsx` (5), `src/components/ShareForecastButton.test.tsx` (3), `src/components/LocalClock.test.tsx` (4), `src/components/AtAGlance.test.tsx` (13), `src/components/RainStartBanner.test.tsx` (15), `src/components/OfflineIndicator.test.tsx` (5), `src/components/WeatherAlerts.test.tsx` (12), `src/components/WeatherBanners.test.tsx` (10), `src/components/SettingsMenu.test.tsx` (24), `src/components/CitySearch.test.tsx` (7), `src/components/FeedbackDialog.test.tsx` (10), `src/components/HolidayBadge.test.tsx` (6), `src/components/HolidayConfetti.test.tsx` (7), `src/components/MobileSwiperDeck.test.tsx` (4), `src/components/MapLibreMap.test.tsx` (2), `src/components/RainfallMap.test.tsx` (7), `src/components/RainfallMapInner.test.tsx` (6), `src/components/MSCRainfallMap.test.tsx` (1), `src/pages/NotFound.test.tsx` (6).
 - **Integration tests**:
