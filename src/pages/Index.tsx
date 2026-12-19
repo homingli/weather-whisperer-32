@@ -418,7 +418,12 @@ const Index = () => {
                 />
               </Suspense>
             )}
-            <Suspense fallback={<div tabIndex={-1} className="h-12 w-12" aria-hidden="true" />}>
+            {/* Fallback mirrors the trigger's box (w-12 sm:w-14, min-h-11
+                sm:min-h-14) so the header keeps its column width while the
+                chunk loads. At h-12 w-12 it was 8 px narrower on sm+, and
+                the jump when the chunk resolved scored a 0.55 layout shift
+                on about half of throttled desktop cold loads. */}
+            <Suspense fallback={<div tabIndex={-1} className="h-full min-h-11 sm:min-h-14 w-12 sm:w-14" aria-hidden="true" />}>
               <SettingsMenu currentCity={selectedCity} recentCities={recentCities} onCitySelect={handleCitySelect} onRefresh={handleForceRefresh} />
             </Suspense>
             {deferredPrompt && !isInstalled && (
