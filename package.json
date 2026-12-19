@@ -10,6 +10,7 @@
     "lint": "oxlint --max-warnings 0",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest",
+    "ci": "npm run lint && npm run typecheck && npm test -- --run",
     "preview": "vite preview",
     "audit:viewports": "node scripts/audit/audit-viewports.mjs"
   },

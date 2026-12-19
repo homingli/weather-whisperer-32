@@ -42,6 +42,12 @@ scripts/audit/shots/
 # Local agent workspace state (not source)
 .zcode/
 
+# Mimosa security-scan plugin state (local only, not source)
+.mimosa/
+
+# brag-slim skill output (personal work log, not source)
+brag-output/
+
 # Agent memory (local only, not source)
 AGENTS.md
 
