@@ -5,6 +5,7 @@ The application persists the following to `localStorage`:
 - `weather-recent-cities`: up to 3 recent cities (capped, MRU)
 - `weather-language`: user language preference (`'en' | 'tc'`)
 - `theme-mode`: user theme preference (`'light' | 'dark' | 'auto'`)
+- `theme-resolved`: last theme `ThemeProvider` resolved (`'dark' | 'light'`), written on every resolve. Read by the pre-paint script in `index.html`, which applies the class before first paint — the provider's passive effect would otherwise leave a dark session on a light page until React runs. `auto` sessions start on this value until the sun-based evaluation corrects it.
 - `weather-last-known-v2`: schema-versioned plain JSON envelope of the last successful weather fetch (`LastKnownEnvelope`). Read synchronously at mount as the cold-start seed; cleared on city switch; overwritten on every successful fetch (skipped during shared-link visits).
 - `weather-rq-cache-v1`: React Query cache persisted via `@tanstack/query-persist-client-core` (512 KB cap, 30-min `maxAge`, `buster: 'v1'`). Bridges page reloads without triggering a cold-fetch spinner.
 - `weather-units`: preferred unit system, `'metric'` (default: °C / km/h / mm) or `'us'` (°F / mph / in). Read at `UnitsContext` mount, written on toggle.

@@ -49,6 +49,11 @@ export const STRONG_WIND_GUST_KMH = 50;
 export const STORAGE_KEYS = {
   LANGUAGE: 'weather-language',
   THEME_MODE: 'theme-mode',
+  /** Last theme ThemeProvider resolved (`'dark' | 'light'`, raw string).
+   *  Read by the pre-paint script in index.html so a dark session never
+   *  paints a light first frame — the provider only applies the class in a
+   *  passive effect, after first paint. */
+  THEME_RESOLVED: 'theme-resolved',
   /** User's preferred unit system: 'metric' (default) or 'us'. */
   UNITS: 'weather-units',
   /** User's preferred UI text scale: 'small' | 'medium' (default) | 'large'.
