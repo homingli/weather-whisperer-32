@@ -10,7 +10,9 @@ const VALID_MODES: ReadonlySet<ThemeMode> = new Set<ThemeMode>(['auto', 'light',
 // System dark preference as an external store: read in render via
 // useSyncExternalStore instead of a matchMedia call inside the theme
 // computation (which would be an impure render read), with a live
-// subscription so the fallback tracks OS switches without a poll.
+// subscription so it can change under a mounted provider. It only decides
+// the theme while nothing is resolved yet (a first-ever visit before any
+// sun decision) — the same order the pre-paint script in index.html uses.
 const PREFERS_DARK_QUERY = '(prefers-color-scheme: dark)';
 function subscribePrefersDark(onChange: () => void) {
   const mql = window.matchMedia(PREFERS_DARK_QUERY);

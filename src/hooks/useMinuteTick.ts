@@ -58,10 +58,12 @@ function startChain(): () => void {
           tick(target);
           return;
         }
-        publish();
-        // Next boundary strictly after `now` (one minute on when equal).
+        // Re-arm before notifying, so a listener that throws cannot stop
+        // the chain. Next boundary strictly after `now` (one minute on when
+        // equal).
         const next = target + (Math.floor((now - target) / MINUTE_MS) + 1) * MINUTE_MS;
         tick(next);
+        publish();
       },
       Math.max(0, target - Date.now()),
     );
