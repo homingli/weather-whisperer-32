@@ -46,7 +46,7 @@ A share icon in both the daily and hourly forecast card headers composes the upc
 ## Settings and navigation
 
 The hamburger menu covers:
-- **Theme toggle.** Light, dark, and auto (sun-synced via local solar math) modes
+- **Theme toggle.** Light, dark, and auto (sun-synced via local solar math) modes. The theme is applied before first paint by an inline script in `index.html`, so a dark session never flashes light while the app loads
 - **Units toggle.** Metric (°C / km/h / mm) and US (°F / mph / in)
 - **Language toggle.** English and Traditional Chinese
 - **Text size toggle.** Small (80%), Medium (100%), and Large (125%) root font scale

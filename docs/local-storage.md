@@ -5,6 +5,7 @@ The application persists the following to `localStorage`:
 - `weather-recent-cities`: up to 3 recent cities (capped, MRU)
 - `weather-language`: user language preference (`'en' | 'tc'`)
 - `theme-mode`: user theme preference (`'light' | 'dark' | 'auto'`)
+- `theme-resolved`: last theme `ThemeProvider` resolved (`'dark' | 'light'`), written on every resolve. Read by the pre-paint script in `index.html`, which applies the class before first paint — the provider's passive effect would otherwise leave a dark session on a light page until React runs. `auto` sessions start on this value until the sun-based evaluation corrects it.
 - `weather-last-known-v2`: schema-versioned plain JSON envelope of the last successful weather fetch (`LastKnownEnvelope`). Read synchronously at mount as the cold-start seed; cleared on city switch; overwritten on every successful fetch (skipped during shared-link visits).
 - `weather-rq-cache-v1`: React Query cache persisted via `@tanstack/query-persist-client-core` (512 KB cap, 30-min `maxAge`, `buster: 'v1'`). Bridges page reloads without triggering a cold-fetch spinner.
 - `weather-units`: preferred unit system, `'metric'` (default: °C / km/h / mm) or `'us'` (°F / mph / in). Read at `UnitsContext` mount, written on toggle.
@@ -20,4 +21,4 @@ Cache strategy is a multi-tier design:
 2. **React Query.** Per-tab in-memory, the single source of truth at runtime. Effective TTLs — Open-Meteo 5 min (`STALE_TIME_MS`), HKO 1 min (`HKO_WARNINGS_TTL_MS`), district nowcast crop 15 min (`NOWCAST_CACHE_TTL_MS`), nowcast map 30 min (`NOWCAST_REFETCH_INTERVAL_MS`) — collapse to 1 min (`REFETCH_ON_FAILURE_MS`) when any source has failed.
 3. **Workbox service worker (web PWA only).** Cross-session runtime caching across five buckets on `mobile`: `api-cache` (NetworkFirst, 50 / 24h), `msc-tile-cache` (StaleWhileRevalidate, 200 / 1h), `carto-basemap-cache` (CacheFirst, 300 / 7d), `hko-proxy-cache` (StaleWhileRevalidate, 50 / 30min), and `aqhi-proxy-cache` (NetworkFirst, 10 / 1h). See `vite.config.ts` for the freshness trade-offs. Native Capacitor builds (`CAPACITOR_BUILD=1`) emit a `selfDestroying` worker and run no service worker.
 
-All icon assets (map marker, 21 HKO warning GIFs) are locally hosted under `public/icons/`. No external CDN dependencies.
+All icon assets (app icons, favicon, map marker, 21 HKO warning GIFs) are locally hosted under `public/icons/`. No external CDN dependencies. The manifest lists the 512 icon once (`any maskable`), so the service worker precache downloads it once.

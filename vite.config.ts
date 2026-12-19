@@ -87,19 +87,33 @@ export default defineConfig(({ mode }) => {
             type: 'image/png',
           },
           {
-            src: '/icons/icon-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-          },
-          {
+            // Same artwork as the plain 512 icon it replaced; one entry with
+            // both purposes keeps the SW precache from downloading the file
+            // twice.
             src: '/icons/icon-512x512-maskable.png',
             sizes: '512x512',
-            type: 'image/png',
             purpose: 'any maskable',
           },
         ],
       },
       workbox: {
+        // Precache the app shell for offline replay — except the MapLibre
+        // chunks (runtime + worker + CSS, ~1.55 MB raw / ~400 kB compressed).
+        // generateSW precaches every emitted JS/CSS file and Workbox fetches
+        // the manifest right after `load`, so on a first visit that burst
+        // shared the line with the app's own downloads: measured on a Slow
+        // 4G cold start, the hero web font landed at 3.5 s instead of 2.2 s
+        // and the charts chunk at 3.2 s instead of 2.1 s. The rain map does
+        // not justify it — its nowcast data is deliberately never cached (see
+        // the nowcast route note below), so an offline map is a stale shell
+        // at best. The chunks stay in the HTTP cache once a session has
+        // loaded them. Chunk names come from Vite: re-check them if the map
+        // imports are reshuffled.
+        globIgnores: [
+          'assets/useNowcastMap-*.js', // maplibre-gl runtime
+          'assets/useNowcastMap-*.css', // maplibre-gl.css
+          'assets/maplibre-gl-worker-*.js',
+        ],
         // Basic offline caching; no push notifications by default
         runtimeCaching: [
           {

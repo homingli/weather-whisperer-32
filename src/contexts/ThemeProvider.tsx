@@ -6,6 +6,24 @@ import { ThemeContext, type ThemeMode, type ResolvedTheme, type SunLocation } fr
 
 const VALID_MODES: ReadonlySet<ThemeMode> = new Set<ThemeMode>(['auto', 'light', 'dark']);
 
+function readResolvedTheme(): ResolvedTheme | null {
+  const stored = localStorage.getItem(STORAGE_KEYS.THEME_RESOLVED);
+  return stored === 'dark' || stored === 'light' ? stored : null;
+}
+
+/**
+ * Theme to show before a sun location is known. Mirrors the pre-paint script
+ * in index.html — keep both in step. An explicit mode wins; `auto` reuses the
+ * last resolved theme (the best guess for "still the same time of day") and
+ * only then follows the system preference. The provider seeds its state from
+ * the same value so the mount render never flips what the script painted.
+ */
+function initialResolvedTheme(mode: ThemeMode): ResolvedTheme {
+  if (mode === 'light' || mode === 'dark') return mode;
+  return readResolvedTheme()
+    ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = usePersistedEnum(STORAGE_KEYS.THEME_MODE, VALID_MODES, 'auto');
 
@@ -13,7 +31,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // selected city or the payload timezone changes; null before any city is set.
   const [sunLocation, setSunLocationState] = useState<SunLocation | null>(null);
 
-  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>('light');
+  // Seeded from the same value the pre-paint script in index.html already
+  // painted (or the explicit mode), so mount cannot flip the theme.
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => initialResolvedTheme(mode));
 
   // No equality bail-out here (unlike the old setSunTimes): pushes happen
   // only when the selected city or payload timezone changes — rare — and a
@@ -55,8 +75,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           return;
         }
       }
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      setResolvedTheme(prefersDark ? 'dark' : 'light');
+      // No usable location (none pushed yet, or polar day/night): keep the
+      // last resolved theme so this evaluation cannot undo the pre-paint
+      // theme; the system preference only decides when there is none.
+      setResolvedTheme(initialResolvedTheme('auto'));
     }
   }, [mode]);
 
@@ -86,11 +108,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   // Apply theme to document
   useEffect(() => {
-    const root = document.documentElement;
-    if (resolvedTheme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+    document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
+    // Persist for the next cold start: the pre-paint script in index.html
+    // reads it to paint the right background before React runs.
+    try {
+      localStorage.setItem(STORAGE_KEYS.THEME_RESOLVED, resolvedTheme);
+    } catch {
+      // Storage disabled — the next start falls back to the system preference.
     }
   }, [resolvedTheme]);
 
