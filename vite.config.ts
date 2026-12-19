@@ -87,14 +87,11 @@ export default defineConfig(({ mode }) => {
             type: 'image/png',
           },
           {
-            src: '/icons/icon-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-          },
-          {
+            // Same artwork as the plain 512 icon it replaced; one entry with
+            // both purposes keeps the SW precache from downloading the file
+            // twice.
             src: '/icons/icon-512x512-maskable.png',
             sizes: '512x512',
-            type: 'image/png',
             purpose: 'any maskable',
           },
         ],
