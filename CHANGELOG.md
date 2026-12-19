@@ -55,6 +55,25 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/): each
   the fixed chart geometry.
 
 ### Changed
+- **Faster first load on slow connections.** On a first visit the
+  service worker downloaded the whole app for offline use right after
+  the page loaded, including the map engine — about 430 kB compressed
+  that competed with the weather data and fonts the first screen was
+  waiting for, plus a second copy of the large app icon. That download
+  is now half the size (1.25 MB → 620 kB compressed) and no longer
+  holds them up. The hero's display fonts also start
+  downloading at launch instead of after the weather arrives, so the
+  temperature no longer appears in a fallback typeface and swaps half a
+  second later on a slow connection. The favicon now comes from the app
+  itself (a 4 kB local icon) instead of a 128 kB image on a third-party
+  bucket.
+- **Charts and maps load late, app paints first.** The hourly and 7-day
+  charts and both nowcast maps used to mount inside the start-up task,
+  competing with the hero card for the main thread. They first hold
+  skeletons until the deck is touched, a glance chip jumps to them, or the
+  main thread goes idle; both maps mount only as their card is approached
+  (IntersectionObserver / deck slide / Tab key), and a fresh-cache start
+  skips the "Load Map" prompt entirely. (Ported from the mobile line, v0.8.9.)
 - **Smoother long sessions on mid-range phones.** The sun-time pair used
   to change identity every minute, forcing the hero card and the hourly
   chart through a full Recharts reconciliation each minute even though
@@ -108,6 +127,17 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/): each
   drops the wind clause to match what is shown.
 
 ### Fixed
+- **Dark mode no longer starts on a light page.** The theme is applied
+  before the first paint (a small inline script reads the saved theme)
+  instead of after the app's JavaScript has loaded, which on a slow
+  connection left a light page on screen for most of the load. `Auto`
+  sessions start on the theme the app last resolved for them and
+  correct it as soon as the selected city's sun times are known.
+- **Header no longer jumps on wide screens while loading.** The
+  placeholder shown while the settings menu's code loads now matches
+  the menu button's size, so the header keeps its layout instead of
+  shifting by 8 px — a shift browsers rated "poor" layout stability on
+  about half of throttled desktop cold loads.
 - **"Refresh gridded nowcast" now fetches live data.** The app's offline
   cache answered the rain map's refresh (and its 15-min background
   refresh) with the previous download before checking the network, so the

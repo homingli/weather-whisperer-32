@@ -106,9 +106,10 @@
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                        localStorage (prefs + cold-start seed)                │
 │                                                                             │
-│   weather-language · theme-mode · weather-units · weather-font-size ·       │
-│   weather-default-city · weather-recent-cities · weather-last-known-v2 ·    │
-│   weather-rq-cache-v1 · weather-nowcast-cache-v2 · weather-egg-holiday-toast│
+│   weather-language · theme-mode · theme-resolved · weather-units ·          │
+│   weather-font-size · weather-default-city · weather-recent-cities ·        │
+│   weather-last-known-v2 · weather-rq-cache-v1 · weather-nowcast-cache-v2 ·  │
+│   weather-egg-holiday-toast                                                 │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -142,23 +143,29 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
 - `src/components/`: Reusable React components
   - `ui/`: shadcn-ui primitives in use: `button`, `dialog`, `dropdown-menu`, `input`, `skeleton`, `sonner`, `textarea`
   - `ChunkErrorBoundary.tsx`: error boundary catching lazy-chunk load failures around map components
-  - `CurrentWeather.tsx`: Hero section displaying real-time conditions (actual + apparent temperature, observed HK rainfall, AQHI chip/quiet shelf, sun-cycle strip)
+  - `CurrentWeather.tsx`: hero card layout orchestrator. Resolves the attention/quiet state that routes each metric between the full-widget grid and the compact quiet shelf, then composes the pieces below (sun-cycle strip, headline + temperature, temperature caption, stat widgets)
+  - `SunCycleProgress.tsx`: sun-cycle strip above the hero numeral — the active day/night phase bar with the time left until it ends (next sunrise/sunset). Reads the shared `useMinuteTick` store, so its countdown flips on the same wall clock as `LocalClock`
+  - `CurrentWeatherHero.tsx`: headline icon + label (HKO or WMO path, picked by the `headline` discriminator) and the formatted actual + apparent temperature
+  - `TempSummary.tsx`: the muted caption under the hero — today's low → high and the next-3-hour trend
+  - `AqhiChip.tsx` / `UvChip.tsx`: color-coded stat chips; the band tables live in `src/lib/weatherBands.ts` (`uvBandFor`, `aqhiBandFor`) so the quiet shelf and the chips resolve the same band
+  - `QuietShelf.tsx`: compact rows for metrics below their attention thresholds (`QUIET` in `constants.ts`)
+  - `PrecipBar.tsx` / `HumidityBar.tsx` / `WindCompass.tsx`: rainfall-band bar (shared `RAINFALL_COLORS`), humidity bar, wind speed + compass point
   - `CitySearch.tsx`: city search input — debounced Open-Meteo geocoding autocomplete plus a "use my location" button (`useLocateCity`)
   - `HourlyForecast.tsx`: Interactive 8-hour line chart (temperature & precipitation); strong-gust shading bands (`STRONG_WIND_GUST_KMH`), locally computed sun-event `ReferenceLine` markers (`☀︎`/`☾`), `ShareForecastButton`, and empty-forecast unavailable card
   - `DailyForecast.tsx`: 7-day forecast with min/max bounds, gust/UV tooltips, and `ShareForecastButton`
   - `ShareForecastButton.tsx`: share icon in both the daily and hourly forecast card headers. Builds a chat-friendly message (emoji condition, temps, rain chance, shared-location deep link) via `buildForecastShareText` / `buildHourlyForecastShareText`, then hands it to the Web Share API; falls back to clipboard copy + toast when `navigator.share` is unavailable or fails (share-sheet dismissal is silent).
   - `AtAGlance.tsx`: at-a-glance strip between hero and daily forecast — one day group per day (today + tomorrow: low→high range, rain ≥20 %; wind intentionally omitted, it lives on the daily cards), sharing a line when they fit and wrapping per day when they don't. Two kinds of controls share the row: each day's temperature group is a button with a full-sentence `aria-label` whose activation calls `onReveal` (scroll to / advance to the daily forecast), and each rain chip is its own button calling `onRevealNowcast` (jump to the nowcast pane — deck slide 3 on mobile, section scroll on desktop; degrades to static text when the city is outside nowcast coverage). No chevron — the strip reads as two plain controls.
-  - `RainStartBanner.tsx`: thin "when will it rain?" strip above the at-a-glance row (both layouts). Merges `WeatherData.minutely` (Open-Meteo, city-scale) with the district-accurate HKO `RainGrid` — preferring the KB-sized crop auto-loaded into `['hkoLocalRainNowcast', lat, lon]` (`useNowcastAutoLoad` / `nowcastLocal.ts`) and falling back to the full-domain `['hkoGriddedRainfallNowcast']` cache if the rain map was opened. Both subscriptions are read-only (`enabled: false`); minute-tick re-render keeps "in ~N min" phrasing current; renders only for rain-expected / raining-now verdicts (a no-rain verdict or missing series hides the strip). Merge logic lives in `src/lib/rain-start.ts`.
+  - `RainStartBanner.tsx`: thin "when will it rain?" strip above the at-a-glance row (both layouts). Merges `WeatherData.minutely` (Open-Meteo, city-scale) with the district-accurate HKO `RainGrid` — preferring the KB-sized crop auto-loaded into `['hkoLocalRainNowcast', lat, lon]` (`useNowcastAutoLoad` / `nowcastLocal.ts`) and falling back to the full-domain `['hkoGriddedRainfallNowcast']` cache once the rain map has mounted (the mount gate defers that until the card is approached, so a fresh-cache start runs on the crop or Open-Meteo until then). Both subscriptions are read-only (`enabled: false`); minute-tick re-render keeps "in ~N min" phrasing current; renders only for rain-expected / raining-now verdicts (a no-rain verdict or missing series hides the strip). Merge logic lives in `src/lib/rain-start.ts`.
   - `FeedbackDialog.tsx`: in-app feedback form (HML-44). POSTs to the `/api/feedback` Vercel function, which files it as a Linear issue; send is gated on connectivity and "Copy details" stays as the universal fallback. Client helpers: `src/lib/feedback.ts`, `src/lib/feedback-diagnostics.ts`.
   - `FetchingStatus.tsx` + `StatusBadge.tsx`: fetch-progress pill (in-progress / completed / failed) on the `--severity-*` semantic tokens; status changes announced through the shared status live region.
   - `HolidayBadge.tsx`: next-public-holiday countdown chip (Nager.Date via `useNextHoliday`), timezone-aware; tapping opens the details dialog. Renders in the header on desktop and between pagination dots on mobile.
   - `HolidayConfetti.tsx`: celebratory confetti burst triggered on HK public holidays (once-per-day toast guarded by `weather-egg-holiday-toast`) or via the `c-c-f-f` key sequence (`useKeySequence`), respecting `prefers-reduced-motion`.
-  - `LocalClock.tsx`: live `HH:MM` clock in the selected city's timezone; ticks once per minute aligned to the minute boundary and re-syncs on `visibilitychange`.
-  - `MobileSwiperDeck.tsx`: shared Swiper deck behind the mobile layout (forecast + nowcast panes, up to 4 slides); exposes an imperative `slideTo` for anchor-like jumps and `bulletGapAfterIndex` to seat `HolidayBadge` cleanly between dots.
+  - `LocalClock.tsx`: live `HH:MM` clock in the selected city's timezone; reads the shared `useMinuteTick` store, which ticks once per minute aligned to the minute boundary and re-syncs on `visibilitychange`.
+  - `MobileSwiperDeck.tsx`: shared Swiper deck behind the mobile layout (forecast + nowcast panes, up to 4 slides); exposes an imperative `slideTo` for anchor-like jumps and `bulletGapAfterIndex` to seat `HolidayBadge` cleanly between dots, and `onSlideChangeStart(activeIndex)` (Swiper's `slideChangeTransitionStart`) so Index can mount the map slide's content as the deck approaches it.
   - `NowcastMapShared.tsx`: shared UI chrome (`NowcastTimelineBar`, `MapTopRightControls`, `SlowChip`, `MapErrorOverlay`, `StaleErrorPill`, `MapLegend`) reused by both `RainfallMapInner` and `MSCRainfallMapInner`.
-  - `RainfallMap.tsx`: Chunk-split wrapper → `RainfallMapInner` (HKO gridded nowcast) via lazy loading. Skips the "Load Map" prompt when `weather-nowcast-cache-v2` is fresh. Error boundary catches lazy-chunk load failures.
-  - `RainfallMapInner.tsx`: HKO gridded nowcast (CSV parsed → GeoJSON, time-slider, timeline step buttons). Fetches sparse rain-only rows via `/api/nowcast?mode=full` with a cache-busted `HEAD` `Last-Modified` freshness probe and cache-busted `GET` downloads; `staleTime: NOWCAST_CACHE_TTL_MS`, `refetchInterval: NOWCAST_REFETCH_INTERVAL_MS (30 min)`, `retry: 1`.
-  - `MSCRainfallMap.tsx`: Chunk-split wrapper → `MSCRainfallMapInner` (MSC GeoMet (Meteorological Service of Canada) rainfall WMS tile layer for Vancouver). Error boundary catches lazy-chunk load failures. Auto-loads when the section renders (no prompt).
+  - `RainfallMap.tsx`: Chunk-split wrapper → `RainfallMapInner` (HKO gridded nowcast) via lazy loading. Skips the "Load Map" prompt when `weather-nowcast-cache-v2` is fresh. Error boundary catches lazy-chunk load failures. The inner map mounts behind `useMapMountGate` (the shell's `mount` prop); the card, header and prompt are never gated, and a "Load Map" tap forces the mount.
+  - `RainfallMapInner.tsx`: HKO gridded nowcast (CSV parsed → GeoJSON, time-slider, timeline step buttons). Fetches sparse rain-only rows via `/api/nowcast?mode=full`, gated by a `HEAD` `Last-Modified` freshness probe with cache-busting on decided downloads; `staleTime: NOWCAST_CACHE_TTL_MS`, `refetchInterval: NOWCAST_REFETCH_INTERVAL_MS (30 min)` floored at `REFETCH_ON_FAILURE_MS`, `retry: 1`. Cached rows are stamped with their cache write time, not the mount time, so a map first mounted long after the cache was read probes on mount instead of serving the start-up snapshot as fresh. A payload with zero rain cells is a valid dry result (grid `null`) and renders the basemap with a no-rain chip, not an error overlay; a wet → dry refresh removes the overlay.
+  - `MSCRainfallMap.tsx`: Chunk-split wrapper → `MSCRainfallMapInner` (MSC GeoMet (Meteorological Service of Canada) rainfall WMS tile layer for Vancouver). Error boundary catches lazy-chunk load failures. Auto-loads without a prompt once its card is approached (same `useMapMountGate` as `RainfallMap`).
   - `MSCRainfallMapInner.tsx`: MSC WMS tile rendering with batch error tracking, tile load hang guard (20s), and retry nonce. Shows stale-data indicator when tiles fail to load.
   - `MapLibreMap.tsx`: MapLibre basemap wrapper (CARTO vector/raster tiles). Handles user location marker.
   - `SettingsMenu.tsx`: Global settings controls (Theme, Units, Language, Text size, City search / recent / geolocation, manual refresh, Feedback)
@@ -166,7 +173,7 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
   - `WeatherAlerts.tsx`: HKO warning icons in the top bar; tapping opens a modal with the full safety text. Tap targets are **44×44 CSS px on mobile (WCAG 2.5.5 AAA)** with 28px icons, and 48×48 with 32px icons on `sm+`. Cancellation filter is case-insensitive on `actionCode` against `"CANCEL"`. HKO returns uppercase; a previous mixed-case compare silently let a cancelled amber rainstorm stay visible until 2026-07-31.
 - `src/contexts/`: Global application state (split into `*Context.tsx` + `*Provider.tsx`)
   - `LanguageContext.tsx` / `LanguageProvider.tsx` / `translations.ts`: Manages i18n between English and Traditional Chinese (HK)
-  - `ThemeContext.tsx` / `ThemeProvider.tsx`: Manages active theme (Light, Dark, and Sun-synced Auto via local `solar-times.ts`)
+  - `ThemeContext.tsx` / `ThemeProvider.tsx`: Manages active theme (Light, Dark, and Sun-synced Auto via local `solar-times.ts`). The resolved theme is derived in render and persisted under `theme-resolved`; an inline script in `index.html` applies that value before first paint (mirrors the provider's fallback — keep both in step)
   - `UnitsContext.tsx` / `UnitsProvider.tsx`: Manages unit preference (metric/US), persisted to localStorage
   - `FontSizeContext.tsx` / `FontSizeProvider.tsx`: Manages UI text scale (Small 80% / Medium 100% / Large 125% root font-size), persisted to localStorage. Applied to `document.documentElement` so all rem-based Tailwind spacing/typography — the entire layout — rescales with it; `medium` removes the inline override.
 - `src/hooks/`: React hooks
@@ -174,6 +181,8 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
   - `useIsMobile.ts`: single refcounted `matchMedia` (max-width: 1080px) listener shared by Index and both map components — replaces three duplicate MediaQueryList listeners
   - `useKeySequence.ts`: key-sequence detector (powers the `c-c-f-f` holiday confetti trigger)
   - `useLocateCity.ts`: shared "use my location" flow — browser geolocation → reverse geocode → city swap, with toast/error states
+  - `useMapMountGate.ts`: mount gate for both nowcast map shells. ANDs the shell's `mount` prop (default true; Index flips it from the deck's slide-change event on mobile, where the deck clips off-screen slides, or from a keydown inside the deck for keyboard navigation) with a viewport gate on desktop — an `IntersectionObserver` on the map area with a 200px bottom margin that opens on first approach, or on the first Tab keydown (keyboard focus moves without scrolling, so a gated card with nothing focusable could never scroll into the margin), and opens at once when the observer is unavailable
+  - `useMinuteTick.ts`: one shared minute-quantized clock store (`useSyncExternalStore`) for everything that reads wall-clock during render (theme day/night, sun-cycle strip, `LocalClock`, MSC analysis age) — ticks land on minute boundaries, a tab wake re-syncs and rebuilds the chain, one timer chain serves every consumer and runs only while subscribed
   - `useNextHoliday.ts`: React Query wrapper over the Nager.Date holiday fetch and next-holiday computation in the city's timezone
   - `useNowcastAutoLoad.ts`: idle-armed query fetching the KB-sized `/api/nowcast` crop for in-region cities (`15-min` TTL, floored at `REFETCH_ON_FAILURE_MS` after failures)
   - `useNowcastMap.ts`: shared map hooks (`useAutoplayStep`, `useSlowFlag`, `useBasemapDark`, `useMapLockRef`)
@@ -181,7 +190,7 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
   - `usePersistedEnum.ts`: localStorage-backed enum state hook shared by Theme, Units, and FontSize providers
   - `usePwaInstall.ts`: Tracks `beforeinstallprompt` and provides an `install()` helper
   - `useSelectedCity.ts`: City init (incl. deep-link query params), geo-swap, persistence wrapper
-  - `useSunTimes.ts`: minute-bucketed locally computed `todaySun` / `tomorrowSun` via `solar-times.ts`
+  - `useSunTimes.ts`: locally computed `todaySun` / `tomorrowSun` via `solar-times.ts`, keyed on a city-local day anchor so identities stay stable across minute ticks (rolls at the location's local midnight or on a city/timezone change)
   - `useWeatherWithProgress.ts`: `useQuery` wrapper with `loadProgress` per-source status, faster retry on failure
   - `useWarningChangeDetector.ts`: HKO warning set changes between polls (detects added/removed warnings)
 - `src/lib/`: Core business logic and integrations
@@ -223,13 +232,14 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
   - `rainfallGrid.ts`: rectangular grid model for the HKO nowcast (real cell lat/lons; replaced the per-band GeoJSON + `turf.union` pipeline)
   - `rainfallGeoJson.ts`: converts grid cells to GeoJSON polygons for the map layer
   - `rain-start.ts`: "When will it rain?" merge (see Key logic concepts). Normalizes HKO grid windows + Open-Meteo `minutely_15`/hourly into one verdict (`RainStartForecast`); pure and unit-tested.
+  - `weatherBands.ts`: display band tables for the hero's UV + AQHI stat chips (`UV_BANDS`, `AQHI_BANDS`, `uvBandFor`, `aqhiBandFor`), shared by the quiet shelf and the chips
   - `units.ts`: Unit conversion (`°C→°F`, `km/h→mph`, `mm→in`)
   - `share-forecast.ts`: Pure share-message builder for daily and hourly forecasts (see `ShareForecastButton`) + deep-link URL builder. Emojis come from `getWeatherIcon`, rain chance from `precipitationProbabilityMax` or the HKO PSR level via `psrToPercentage`, and dates render in the city's timezone per app language. Takes a `translate` callback so it stays framework-free.
   - `solar-times.ts`: Offline NOAA solar equations (`getSunTimes`, `getZoneOffsetMinutes`) computing sunrise/sunset locally from city coordinates and timezone
   - `queryPersistence.ts`: React Query localStorage persistence via `@tanstack/query-persist-client-core` (512 KB cap, schema-versioned)
   - `sw-observability.ts`: Service worker metrics
 - `src/pages/`: Application routing layers
-  - `Index.tsx`: Main dashboard layout with grid/flex responsiveness
+  - `Index.tsx`: Main dashboard layout with grid/flex responsiveness, and the owner of the deferred-mount gates. Mobile deck: the hourly and 7-day slides hold their Suspense skeletons until the deck is touched, a glance-strip chip jumps it, or the main thread goes idle once weather data is in (`TIMING.DECK_ARM_IDLE_TIMEOUT_MS` cap; a flat `TIMING.DECK_ARM_FALLBACK_MS` timer on Safari, which ships no `requestIdleCallback`). The map slide's `mount` opens on the deck's slide-change start or on any key inside the deck. The settings menu's Suspense fallback is sized like its trigger so the header does not shift while the chunk loads
   - `NotFound.tsx`: 404 handler
 - `src/test/`: Vitest setup
   - `setup.ts`: Global test setup (jest-dom matchers, mocks, `vi.stubGlobal` for matchMedia)
@@ -311,7 +321,7 @@ useQuery({
 | OM | `STALE_TIME_MS` (5 min) | OM current/hourly is the volatile slice (OM updates ~hourly) |
 | HKO | `HKO_WARNINGS_TTL_MS` (1 min) | Warnings are the volatile slice (push-driven, sub-minute expectation) |
 | Local nowcast crop | `NOWCAST_CACHE_TTL_MS` (15 min) | `useNowcastAutoLoad` KB crop; floored at `REFETCH_ON_FAILURE_MS` on error |
-| Nowcast map (RainfallMap) | `NOWCAST_REFETCH_INTERVAL_MS` (30 min) | HKO ~6 min generation cadence; gated by cache-busted `HEAD` `Last-Modified` probe |
+| Nowcast map (RainfallMap) | `NOWCAST_CACHE_TTL_MS` (15 min) | Same TTL as the `weather-nowcast-cache-v2` cache it is seeded from; a `HEAD` `Last-Modified` probe skips the download while HKO's file is unchanged |
 
 Geocoding and Nominatim reverse geocoding are direct fetches today (not React Query queries), so they have no app-level TTL. The Workbox `api-cache` bucket covers offline replay.
 
@@ -322,20 +332,24 @@ relaxes back to healthy cadence on next success.
 ```ts
 useQuery({
   queryKey: ['hkoGriddedRainfallNowcast'],
-  queryFn: fetchRainfallNowcast,
+  queryFn: /* HEAD-probe HKO's Last-Modified: unchanged → return the previous
+              result; changed or unknown → GET with a one-off cache-busting param */,
   staleTime: TIMING.NOWCAST_CACHE_TTL_MS,
   refetchInterval: (query) => {
-    // Schedule next refetch for when cache TTL expires
-    // Anchored on dataUpdatedAt for precision
-    const ttl = TIMING.NOWCAST_REFETCH_INTERVAL_MS;
-    const lastUpdate = query.state.dataUpdatedAt || 0;
-    return Math.max(ttl - (Date.now() - lastUpdate), 0);
+    // Next refetch when the cache TTL expires, anchored on dataUpdatedAt
+    const cachedAt = query.state.dataUpdatedAt;
+    if (!cachedAt) return TIMING.NOWCAST_CACHE_TTL_MS;
+    // Floored: a negative interval reads as "no timer" and would stop the
+    // auto-refresh for the rest of the session after one failed fetch
+    return Math.max(cachedAt + TIMING.NOWCAST_CACHE_TTL_MS - Date.now(), TIMING.REFETCH_ON_FAILURE_MS);
   },
+  initialData: cachedResult ?? undefined,                 // rows read from weather-nowcast-cache-v2 at mount
+  initialDataUpdatedAt: cachedResult ? rowsWrittenAt : 0, // the cache's write time, not the mount time
   retry: 1,
   retryDelay: 1000,
 });
 ```
-Single global key. Uses a dynamic `refetchInterval` anchored on `dataUpdatedAt` so stale-time and refetch cadence stay in sync. `NOWCAST_REFETCH_INTERVAL_MS` is 30 minutes (HKO ~6 min generation cadence).
+Single global key. `queryFn` `HEAD`-probes HKO's `Last-Modified` when it already holds data and skips the download while the file is unchanged (`touchNowcastCache` restarts the localStorage TTL on that hit). `refetchInterval` is anchored on `dataUpdatedAt` so stale time and refresh cadence stay in sync. `initialDataUpdatedAt` carries the cache's own write time: the inner can mount long after the shell read the cache (mount gate), and stamping the rows with the mount time served a start-up snapshot as fresh for a whole TTL.
 
 **Query 3: city search** (in `useCitySearch.ts`)
 ```ts
@@ -382,7 +396,7 @@ Retries are **coarse-grained**: each one re-runs the entire `queryFn`, including
 All non-2xx responses throw and are retried equally. Manual `refetch()` does not reset `failureCount` or `retryDelay`. On full failure the React Query retry kicks in; the localStorage snapshot keeps the UI populated so the user sees the red offline banner instead of an error message.
 
 #### Service worker (persistent, cross-session)
-Configured in `vite.config.ts` via `vite-plugin-pwa` (Workbox). Five cache buckets, each rule `purgeOnQuotaError: true` and `cacheableResponse: statuses [0, 200]`:
+Configured in `vite.config.ts` via `vite-plugin-pwa` (Workbox). Precache covers every emitted JS/CSS file except the MapLibre chunks (runtime, worker, CSS — `workbox.globIgnores`): their first-visit burst competed with the app's own downloads, and the map's nowcast data is never cached, so an offline map has nothing to show. Five cache buckets, each rule `purgeOnQuotaError: true` and `cacheableResponse: statuses [0, 200]`:
 
 | Bucket | Pattern | Strategy | Entries / TTL | Rationale |
 |---|---|---|---|---|
@@ -427,6 +441,7 @@ Timeouts throw → trigger React Query retry. No `Cache-Control` headers set or 
 | `weather-recent-cities` | Recent cities (max 3, MRU) for settings menu |
 | `weather-language` | User language preference (`'en' \| 'tc'`) |
 | `theme-mode` | User theme preference (`'light' \| 'dark' \| 'auto'`) |
+| `theme-resolved` | Last theme `ThemeProvider` resolved (`'dark' \| 'light'`). Read by the pre-paint script in `index.html` so a dark session paints dark before React runs |
 | `weather-units` | Preferred unit system (`'metric' \| 'us'`) |
 | `weather-font-size` | UI text scale (`'small' \| 'medium' \| 'large'`) |
 | `weather-last-known-v2` | Schema-versioned plain JSON envelope of the last successful weather fetch. Cold-start seed for instant first paint |
@@ -437,7 +452,7 @@ Timeouts throw → trigger React Query retry. No `Cache-Control` headers set or 
 `weather-last-known-v2` is the new persistence layer. The app reads it synchronously on mount, clears it on city switch, and overwrites it on every successful `fetchWeather` call. The envelope's `cityId` (lat/lon rounded to 2 decimal places) prevents cross-city paint. A schema version mismatch or parse error causes a silent drop rather than a crash.
 
 ## Testing strategy
-The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: true`). Coverage is split across layers (**681 tests**, 55 files on `main`):
+The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: true`). Coverage is split across layers (**717 tests**, 60 files on `staging`):
 - **Unit tests** (lib/):
   - `src/lib/weather.test.ts` (2), `src/lib/weather/hko-codes.test.ts` (15), `src/lib/weather/storage.test.ts` (13), `src/lib/weather/deep-link.test.ts` (12): Open-Meteo client/WMO codes, recent-cities/last-known storage, shared-location deep links.
   - `src/lib/hko-weather.test.ts` (47), `src/lib/hko-aqhi.test.ts` (19): PSR helpers, station/district lookup, bounds, HKO icons, warning helpers, EPD AQHI RSS parsing.
@@ -445,14 +460,21 @@ The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: tru
   - `src/lib/solar-times.test.ts` (13): NOAA sunrise/sunset math, DST-aware `getZoneOffsetMinutes`, polar day/night handling.
   - `src/lib/devWarningSimulator.test.ts` (14): simulated warnings CRUD, baseline nonce bumping, dev-only isolation.
   - `src/lib/units.test.ts` (29), `src/lib/parsers.test.ts` (25), `src/lib/share-forecast.test.ts` (26), `src/lib/rain-start.test.ts` (22), `src/lib/nowcastLocal.test.ts` (7): unit conversions, tolerant API parsers, daily & hourly share messages + deep links, rain-start merge/verdict (`0.2 mm` floor), cropped local nowcast fetch.
-  - `src/lib/rainfallGrid.test.ts` (14), `src/lib/rainfallGeoJson.test.ts` (3), `src/lib/nowcastCache.test.ts` (17), `src/lib/nowcastSwRoute.test.ts` (4), `src/lib/msc-wms.test.ts` (21), `src/lib/msc-prefetch.test.ts` (16), `src/lib/sw-observability.test.ts` (13), `src/lib/carto.test.ts` (1), `src/lib/holidays/nextHoliday.test.ts` (13).
+  - `src/lib/rainfallGrid.test.ts` (17), `src/lib/rainfallGeoJson.test.ts` (3), `src/lib/nowcastCache.test.ts` (17), `src/lib/nowcastSwRoute.test.ts` (4), `src/lib/msc-wms.test.ts` (21), `src/lib/msc-prefetch.test.ts` (16), `src/lib/sw-observability.test.ts` (13), `src/lib/carto.test.ts` (1), `src/lib/holidays/nextHoliday.test.ts` (13).
   - `src/lib/__fixtures__/`: live HKO `warnsum` response snapshots (EN + TC, captured 2026-07-31). Used by `WeatherAlerts.test.tsx` to lock the uppercase `CANCEL` regression against the real API shape.
 - **Hook tests** (hooks/):
   - `src/hooks/useWarningChangeDetector.test.ts` (18), `src/hooks/useNextHoliday.test.tsx` (4), `src/hooks/useKeySequence.test.tsx` (10), `src/hooks/useSelectedCity.test.ts` (7), `src/hooks/usePersistedEnum.test.ts` (4).
+  - `src/hooks/useMinuteTick.test.ts` (5): minute-quantized read, flips exactly on the minute boundary, tab-wake re-sync + chain re-align, ignores `visibilitychange` while hidden, one timer chain for every consumer that stops on the last unsubscribe.
+  - `src/hooks/useSunTimes.test.tsx` (6): identity stable across minute ticks, rolls at the city-local midnight, rolls on city change, null without a city, device-offset fallback.
 - **Context tests** (contexts/):
-  - `src/contexts/LanguageContext.test.tsx` (12), `src/contexts/ThemeContext.test.tsx` (9), `src/contexts/UnitsContext.test.tsx` (6), `src/contexts/FontSizeContext.test.tsx` (7).
+  - `src/contexts/LanguageContext.test.tsx` (12), `src/contexts/ThemeContext.test.tsx` (11), `src/contexts/UnitsContext.test.tsx` (6), `src/contexts/FontSizeContext.test.tsx` (7).
 - **Component & page tests** (components/, pages/):
-  - `src/components/CurrentWeather.test.tsx` (46), `src/components/HourlyForecast.test.tsx` (13), `src/components/DailyForecast.test.tsx` (5), `src/components/ShareForecastButton.test.tsx` (3), `src/components/LocalClock.test.tsx` (4), `src/components/AtAGlance.test.tsx` (13), `src/components/RainStartBanner.test.tsx` (15), `src/components/RainfallMapInner.test.tsx` (4), `src/components/OfflineIndicator.test.tsx` (5), `src/components/WeatherAlerts.test.tsx` (12), `src/components/WeatherBanners.test.tsx` (10), `src/components/SettingsMenu.test.tsx` (24), `src/components/CitySearch.test.tsx` (7), `src/components/FeedbackDialog.test.tsx` (10), `src/components/HolidayBadge.test.tsx` (6), `src/components/HolidayConfetti.test.tsx` (7), `src/components/MobileSwiperDeck.test.tsx` (3), `src/components/MapLibreMap.test.tsx` (2), `src/pages/NotFound.test.tsx` (6).
+  - `src/components/CurrentWeather.test.tsx` (46), `src/components/HourlyForecast.test.tsx` (13), `src/components/DailyForecast.test.tsx` (5), `src/components/ShareForecastButton.test.tsx` (3), `src/components/LocalClock.test.tsx` (4), `src/components/AtAGlance.test.tsx` (13), `src/components/RainStartBanner.test.tsx` (15), `src/components/OfflineIndicator.test.tsx` (5), `src/components/WeatherAlerts.test.tsx` (12), `src/components/WeatherBanners.test.tsx` (10), `src/components/SettingsMenu.test.tsx` (24), `src/components/CitySearch.test.tsx` (7), `src/components/FeedbackDialog.test.tsx` (10), `src/components/HolidayBadge.test.tsx` (6), `src/components/HolidayConfetti.test.tsx` (7), `src/pages/NotFound.test.tsx` (6).
+  - `src/components/RainfallMap.test.tsx` (7): mount-gate shell — inner held back while `mount` is false and mounted when true, desktop observer opens once on approach then stops observing, a Tab key opens the gate, mobile deck gate opens on `mount` alone, "Load Map" prompt kept without a cached nowcast, a "Load Map" tap mounts the inner regardless of the gate.
+  - `src/components/RainfallMapInner.test.tsx` (10): cached rows written inside the TTL read as fresh (no fetch on mount) while older rows refetch on mount; wet / dry / trace-only payloads resolve as data with the right chip, a malformed payload as an error overlay; rainfall source + fill layer lifecycle, including overlay removal on a wet → dry refetch.
+  - `src/components/MSCRainfallMap.test.tsx` (1): inner map waits for mount before rendering.
+  - `src/components/SunCycleProgress.test.tsx` (2): countdown re-renders at the wall-clock minute boundary and re-syncs when the tab becomes visible again.
+  - `src/components/MapLibreMap.test.tsx` (5), `src/components/MobileSwiperDeck.test.tsx` (4).
 - **Integration tests**:
   - `src/test/Integration.test.tsx` (1): composes `CurrentWeather` + `HourlyForecast` with providers and fake timers.
   - `src/test/RechartsRender.test.tsx` (2): no-mock Recharts smoke — the real hourly `ComposedChart` renders in jsdom.

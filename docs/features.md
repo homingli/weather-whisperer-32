@@ -77,7 +77,7 @@ For Hong Kong locations, `HolidayBadge` (`useNextHoliday` + Nager.Date) displays
 A thin strip above the at-a-glance row (both mobile and desktop layouts) answering "when will it rain?":
 - **Rain expected around HH:MM · in ~N min** / **Raining now · easing around HH:MM**, with a small upcoming-precipitation bar strip labelled "next 6 h" (hidden on a no-rain verdict)
 - Merges two free sources with complementary strengths: the HKO gridded nowcast (0–2 h, ~1 km cells — district-accurate) and Open-Meteo 15-minute/hourly precipitation (up to 6 h scanned — city-scale, ~8 km model cells, so Open-Meteo-backed copy carries a "city-scale" qualifier)
-- The Open-Meteo 15-minute series arrives inside the existing unified weather fetch (no extra request). For in-region cities, `useNowcastAutoLoad` silently fetches a KB-sized crop from `/api/nowcast?lat=&lon=` after first paint to upgrade 0–2 h to district accuracy (falling back to the full-domain map cache if loaded, or Open-Meteo in local dev without serverless functions)
+- The Open-Meteo 15-minute series arrives inside the existing unified weather fetch (no extra request). For in-region cities, `useNowcastAutoLoad` silently fetches a KB-sized crop from `/api/nowcast?lat=&lon=` after first paint to upgrade 0–2 h to district accuracy (falling back to the full-domain map cache once the rain map has mounted — its mount gate defers that until the card is approached — or Open-Meteo in local dev without serverless functions)
 - Renders nothing when neither source has usable data or no rain is expected; phrasing refreshes on a minute tick
 - Follows the selected city (wording stays location-neutral, not geolocation-only); a step counts as wet at ≥ 0.2 mm (`RAIN_THRESHOLD_MM = MIN_OVERLAY_MM` in `src/lib/rain-start.ts`), with amounts shown as bar heights rather than mm text
 
@@ -86,9 +86,11 @@ A thin strip above the at-a-glance row (both mobile and desktop layouts) answeri
 - HKO gridded rainfall data visualized on an interactive MapLibre map
 - Covers Hong Kong and the Pearl River Delta (Shenzhen, Guangzhou, Macau, Zhuhai; extends into Guangdong, China)
 - Skips the "Load Map" prompt when `weather-nowcast-cache-v2` (schema v3, 15-min TTL) is fresh; otherwise waits for a tap and streams sparse rain-only rows via `/api/nowcast?mode=full` (with a cache-busted `HEAD` `Last-Modified` freshness probe and cache-busted `GET` downloads so refreshes never serve stale edge/browser responses)
+- The card, header and prompt always render; only the map itself waits for its mount gate (`useMapMountGate`) — on desktop until the card is approached or the first Tab key, on mobile until the deck starts moving to its slide. A "Load Map" tap mounts it at once
+- A forecast with no rain is a valid result: the map shows the basemap with a "No rain detected right now" chip rather than an error, and a refresh that turns dry clears the overlay
 - Forecast step controls sit directly above the map: Play/Pause button, the active `Forecast Step` label (formatted HH:MM), the timeline slider, and clickable per-step buttons
 - Map follows underneath with the active timestep's color-bucketed GeoJSON overlay
-- MSC GeoMet (Meteorological Service of Canada, Vancouver) rainfall tile layer via WMS, rendered through `MSCRainfallMap` (auto-loads with its section)
+- MSC GeoMet (Meteorological Service of Canada, Vancouver) rainfall tile layer via WMS, rendered through `MSCRainfallMap` (auto-loads without a prompt once its card is approached)
 - Carto vector/raster basemap support (`VITE_CARTO_API_KEY` required in production builds; keyless/raster fallback in dev)
 - Precise ending timestamps are derived from raw CSV `endTime` values
 - User location blue pin marker with automatic map zoom to data extent
