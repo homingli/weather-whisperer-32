@@ -385,7 +385,7 @@ Retries are **coarse-grained**: each one re-runs the entire `queryFn`, including
 All non-2xx responses throw and are retried equally. Manual `refetch()` does not reset `failureCount` or `retryDelay`. On full failure the React Query retry kicks in; the localStorage snapshot keeps the UI populated so the user sees the red offline banner instead of an error message.
 
 #### Service worker (persistent, cross-session, web PWA only)
-Configured in `vite.config.ts` via `vite-plugin-pwa` (Workbox). Native Capacitor builds (`CAPACITOR_BUILD=1`) set `selfDestroying: true` so the APK ships no active service worker. On web, five cache buckets exist, each rule with `purgeOnQuotaError: true` and `cacheableResponse: statuses [0, 200]`:
+Configured in `vite.config.ts` via `vite-plugin-pwa` (Workbox). Native Capacitor builds (`CAPACITOR_BUILD=1`) set `selfDestroying: true` so the APK ships no active service worker. Precache covers every emitted JS/CSS file except the MapLibre chunks (runtime, worker, CSS — `workbox.globIgnores`): their first-visit burst competed with the app's own downloads, and the map's nowcast data is never cached, so an offline map has nothing to show. On web, five cache buckets exist, each rule with `purgeOnQuotaError: true` and `cacheableResponse: statuses [0, 200]`:
 
 | Bucket | Pattern | Strategy | Entries / TTL | Rationale |
 |---|---|---|---|---|
