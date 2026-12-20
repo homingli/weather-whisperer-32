@@ -148,6 +148,25 @@ describe('ThemeContext auto mode + sun location', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
 
+  // The no-sun fallback is the latest decision, not the value read at mount:
+  // once the sun has decided, clearing the city must not fall back to the
+  // theme (or the OS preference) the session started on.
+  it('clearing the city keeps the theme the sun last decided', () => {
+    localStorage.setItem('theme-resolved', 'light');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-15T03:00:00Z')); // 3am at the equator
+
+    render(<ThemeProvider><ThemeProbe /></ThemeProvider>);
+    act(() => readTheme().setSunLocation(EQUATOR));
+    expect(readTheme().resolvedTheme).toBe('dark');
+
+    act(() => readTheme().setSunLocation(null));
+
+    // matchMedia mock says light and the mount-time value was light: the
+    // theme stays on the night decision.
+    expect(readTheme().resolvedTheme).toBe('dark');
+  });
+
   // Regression: the previous bug was that moving sun data behind a stable ref
   // also dropped the immediate re-eval of resolvedTheme. Pushing a location
   // had no observable effect until the 5-min interval tick (up to 5 minutes

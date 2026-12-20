@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { HKOWarning } from '@/lib/hko-types';
 
 export interface WarningDiff {
   added: HKOWarning[];
   removed: HKOWarning[];
 }
+
+const EMPTY_DIFF: WarningDiff = { added: [], removed: [] };
 
 /**
  * Pure diff: returns the warnings that became active (added) or stopped being
@@ -62,37 +64,39 @@ export function diffWarnings(
  *   switches so we don't treat the new city's warning set as "added").
  * - The hook only emits a state change when the diff is non-empty, so renders
  *   with no changes return the previous result without re-rendering consumers.
+ *
+ * The diff is computed in a render-phase state adjustment (React's
+ * "adjust state when a prop changes" pattern): the snapshot converges after
+ * one re-render and the effect-free shape keeps refs out of render scope.
+ * An empty diff keeps the previous WarningDiff identity, so consumers that
+ * depend on the result don't re-render on unchanged polls.
  */
 export function useWarningChangeDetector(
   warnings: HKOWarning[] | undefined,
   resetKey?: string | number,
 ): WarningDiff {
-  const prevRef = useRef<{ codes: Set<string>; byCode: Map<string, HKOWarning> } | null>(null);
-  const lastResetKeyRef = useRef(resetKey);
-  const [diff, setDiff] = useState<WarningDiff>({ added: [], removed: [] });
+  const [snapshot, setSnapshot] = useState(() => ({
+    key: resetKey,
+    warnings: undefined as HKOWarning[] | undefined,
+    baseline: null as { codes: Set<string>; byCode: Map<string, HKOWarning> } | null,
+    diff: EMPTY_DIFF,
+  }));
 
-  // Reset baseline when resetKey changes (city switch). Mutating a ref during
-  // render is acceptable here because the operation is idempotent and we read
-  // the ref synchronously below before any commit.
-  if (resetKey !== lastResetKeyRef.current) {
-    prevRef.current = null;
-    lastResetKeyRef.current = resetKey;
+  if (snapshot.key !== resetKey || snapshot.warnings !== warnings) {
+    setSnapshot(() => {
+      const baseline = snapshot.key === resetKey ? snapshot.baseline : null;
+      if (warnings === undefined) {
+        return { key: resetKey, warnings: undefined, baseline: null, diff: EMPTY_DIFF };
+      }
+      const { next, diff } = diffWarnings(baseline, warnings);
+      return {
+        key: resetKey,
+        warnings,
+        baseline: next,
+        diff: diff.added.length > 0 || diff.removed.length > 0 ? diff : snapshot.diff,
+      };
+    });
   }
 
-  useEffect(() => {
-    if (warnings === undefined) {
-      prevRef.current = null;
-      setDiff({ added: [], removed: [] });
-      return;
-    }
-    const { next, diff: newDiff } = diffWarnings(prevRef.current, warnings);
-    prevRef.current = next;
-
-    if (newDiff.added.length === 0 && newDiff.removed.length === 0) {
-      return;
-    }
-    setDiff(newDiff);
-  }, [warnings]);
-
-  return diff;
+  return snapshot.diff;
 }

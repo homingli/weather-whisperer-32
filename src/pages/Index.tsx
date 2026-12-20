@@ -118,6 +118,12 @@ const Index = () => {
     lang,
   );
 
+  // Warning modal wiring — declared before the callbacks that consume it
+  // (the compiler flags lexical use-before-declaration even inside closures
+  // that only run after render).
+  const [pulseTrigger, setPulseTrigger] = useState(0);
+  const [selectedWarningCode, setSelectedWarningCode] = useState<string | null>(null);
+
   const handleForceRefresh = useCallback(async () => {
     await refetch();
   }, [refetch]);
@@ -232,9 +238,19 @@ const Index = () => {
 
   const cityKey = selectedCity ? `${selectedCity.latitude},${selectedCity.longitude}` : null;
   const warningDiff = useWarningChangeDetector(effectiveWarnings, `${cityKey}:${baselineNonce}`);
-  const [pulseTrigger, setPulseTrigger] = useState(0);
-  const [selectedWarningCode, setSelectedWarningCode] = useState<string | null>(null);
   const lastConsumedDiff = useRef<typeof warningDiff | null>(null);
+
+  // Pulse replay counter — advanced during render when a fresh non-empty
+  // diff arrives (render-phase adjustment; the toast effect below owns the
+  // side-effecting part of the same transition).
+  const [lastPulsedDiff, setLastPulsedDiff] = useState<typeof warningDiff | null>(null);
+  const hasWarningChange = warningDiff.added.length > 0 || warningDiff.removed.length > 0;
+  if (hasWarningChange && lastPulsedDiff !== warningDiff) {
+    setLastPulsedDiff(warningDiff);
+    if (warningDiff.added.length > 0) {
+      setPulseTrigger(n => n + 1);
+    }
+  }
 
   useEffect(() => {
     if (warningDiff === lastConsumedDiff.current) return;
@@ -256,9 +272,6 @@ const Index = () => {
     for (const w of warningDiff.removed) {
       const displayName = t(`warnings.${w.code}`, w.name);
       toast(formatString(t('alerts.toast.cancelled'), displayName), { duration: 5000 });
-    }
-    if (warningDiff.added.length > 0) {
-      setPulseTrigger(n => n + 1);
     }
   }, [warningDiff, t]);
 
@@ -319,12 +332,15 @@ const Index = () => {
   useEffect(() => {
     if (!holidayCountdown?.isToday) return;
     const holidayDate = holidayCountdown.holiday.date;
+    // Computed outside the try: the compiler supports only plain value
+    // computation in try blocks, and the localStorage reads/writes are the
+    // only fallible part here.
+    const name = lang === 'tc'
+      ? holidayCountdown.holiday.nameTc
+      : holidayCountdown.holiday.nameEn;
     try {
       if (localStorage.getItem(STORAGE_KEYS.EGG_HOLIDAY_TOAST) !== holidayDate) {
         localStorage.setItem(STORAGE_KEYS.EGG_HOLIDAY_TOAST, holidayDate);
-        const name = lang === 'tc'
-          ? holidayCountdown.holiday.nameTc
-          : holidayCountdown.holiday.nameEn;
         toast(formatString(t('glance.holidayEggToast'), name), { icon: '🎉' });
       }
     } catch {

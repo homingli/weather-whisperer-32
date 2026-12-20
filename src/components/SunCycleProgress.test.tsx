@@ -53,10 +53,12 @@ describe('SunCycleProgress minute tick', () => {
   it('re-syncs the countdown when the tab becomes visible again', () => {
     renderStrip();
     const strip = screen.getByTestId('sun-progress');
-    expect(strip).toHaveTextContent('in 5h 58m');
+    // The store is minute-quantized: mounted at 12:01:01, it reads 12:01:00,
+    // so the floor leaves a full 5h 59m.
+    expect(strip).toHaveTextContent('in 5h 59m');
 
-    // First aligned tick (12:02:00) — remaining is exactly 5h 58m, so the
-    // floor keeps the same text while the marker moves underneath.
+    // First aligned tick (12:02:00): remaining drops to 5h 58m and the
+    // marker moves underneath.
     act(() => {
       vi.advanceTimersByTime(60_000);
     });
@@ -67,10 +69,10 @@ describe('SunCycleProgress minute tick', () => {
       vi.setSystemTime(new Date('2024-01-08T15:05:30Z'));
       document.dispatchEvent(new Event('visibilitychange'));
     });
-    expect(strip).toHaveTextContent('in 2h 54m');
+    expect(strip).toHaveTextContent('in 2h 55m');
 
     // The rebuilt chain re-aligns to real boundaries: ticks at 15:06:00
-    // (174 min left, text unchanged) and 15:07:00 (173 → flips).
+    // (174 min) and 15:07:00 (173 min) — two flips.
     act(() => {
       vi.advanceTimersByTime(90_000);
     });

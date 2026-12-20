@@ -39,7 +39,6 @@ export const WeatherAlerts = memo(function WeatherAlerts({
   onConsumed,
 }: WeatherAlertsProps) {
   const [selectedWarning, setSelectedWarning] = useState<HKOWarning | null>(null);
-  const [pulsing, setPulsing] = useState(false);
   const { language, t } = useLanguage();
   const { announce } = useStatusRegion();
   const locale = language === 'tc' ? zhTW : undefined;
@@ -60,26 +59,46 @@ export const WeatherAlerts = memo(function WeatherAlerts({
       .sort((a, b) => new Date(b.issueTime).getTime() - new Date(a.issueTime).getTime());
   }, [warnings]);
 
-  // Pre-select warning when parent sets selectedWarningCode (e.g. toast action)
-  useEffect(() => {
-    if (!selectedWarningCode) return;
-    const match = activeWarnings.find(w => w.code === selectedWarningCode);
-    if (match) {
-      setSelectedWarning(match);
-      onConsumed?.();
-    } else {
-      // Code refers to a warning that's no longer active; still close out the prop
-      onConsumed?.();
+  // Pre-select warning when the parent sets selectedWarningCode (e.g. toast
+  // action). Consumption is tracked as render-phase state so the selection
+  // applies on the same commit; `onConsumed` (a parent side effect) fires
+  // from the effect below, after the adjustment has landed. Clearing the
+  // prop resets the tracker so re-selecting the same code later re-triggers.
+  const [consumedCode, setConsumedCode] = useState<string | null>(null);
+  const targetCode = selectedWarningCode ?? null;
+  if (consumedCode !== targetCode) {
+    setConsumedCode(targetCode);
+    if (targetCode) {
+      const match = activeWarnings.find(w => w.code === targetCode);
+      if (match) setSelectedWarning(match);
     }
-  }, [selectedWarningCode, activeWarnings, onConsumed]);
+  }
 
-  // Pulse animation trigger — replayed on every pulseTrigger change.
+  // Close out the prop once the consumption above has been applied.
   useEffect(() => {
-    if (pulseTrigger === undefined) return;
-    setPulsing(true);
-    const timer = setTimeout(() => setPulsing(false), 1500);
+    if (consumedCode && consumedCode === selectedWarningCode) onConsumed?.();
+  }, [consumedCode, selectedWarningCode, onConsumed]);
+
+  // Pulse animation trigger — replayed on every pulseTrigger change. The
+  // last-seen trigger lives in render-phase state (same adjustment pattern);
+  // the 1.5s pulse window stays on a timer.
+  const [pulseState, setPulseState] = useState<{ trigger: number | undefined; active: boolean }>({
+    trigger: undefined,
+    active: false,
+  });
+  if (pulseTrigger !== undefined && pulseTrigger !== pulseState.trigger) {
+    setPulseState({ trigger: pulseTrigger, active: true });
+  }
+  const pulsing = pulseState.active;
+
+  useEffect(() => {
+    if (!pulseState.active) return;
+    const timer = setTimeout(
+      () => setPulseState((s) => ({ ...s, active: false })),
+      1500,
+    );
     return () => clearTimeout(timer);
-  }, [pulseTrigger]);
+  }, [pulseState.active, pulseState.trigger]);
 
   // Parallel screen-reader announcement for newly-issued warnings (WCAG 4.1.3).
   // The visual pulse className is preserved so existing tests still pass; the

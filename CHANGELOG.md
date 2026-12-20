@@ -57,15 +57,23 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/): each
 ### Changed
 - **Faster first load on slow connections.** On a first visit the
   service worker downloaded the whole app for offline use right after
-  the page loaded, including the map engine — about 400 kB compressed
+  the page loaded, including the map engine — about 430 kB compressed
   that competed with the weather data and fonts the first screen was
-  waiting for. That download is now 70 % smaller (847 kB → 256 kB) and
-  no longer holds them up. The hero's display fonts also start
+  waiting for, plus a second copy of the large app icon. That download
+  is now half the size (1.25 MB → 620 kB compressed) and no longer
+  holds them up. The hero's display fonts also start
   downloading at launch instead of after the weather arrives, so the
   temperature no longer appears in a fallback typeface and swaps half a
   second later on a slow connection. The favicon now comes from the app
   itself (a 4 kB local icon) instead of a 128 kB image on a third-party
   bucket.
+- **Charts and maps load late, app paints first.** The hourly and 7-day
+  charts and both nowcast maps used to mount inside the start-up task,
+  competing with the hero card for the main thread. They first hold
+  skeletons until the deck is touched, a glance chip jumps to them, or the
+  main thread goes idle; both maps mount only as their card is approached
+  (IntersectionObserver / deck slide / Tab key), and a fresh-cache start
+  skips the "Load Map" prompt entirely. (Ported from the mobile line, v0.8.9.)
 - **Smoother long sessions on mid-range phones.** The sun-time pair used
   to change identity every minute, forcing the hero card and the hourly
   chart through a full Recharts reconciliation each minute even though

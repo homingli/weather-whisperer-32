@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Umbrella, UmbrellaOff, Sunrise, Sunset, Sun, Moon } from "lucide-react";
 import { useLanguage, formatString } from "@/contexts/LanguageContext";
-import { useMinuteNow } from "@/hooks/useMinuteNow";
+import { useMinuteTick } from "@/hooks/useMinuteTick";
 import { formatInTimezone, appLocale } from "@/lib/utils";
 
 /** HKO-only fallback seeds sun times with epoch-0 sentinels; anything at or
@@ -91,11 +91,11 @@ export function SunCycleProgress({
   needsUmbrella?: boolean;
 }) {
   const { language, t } = useLanguage();
-  // Per-minute tick, shared with LocalClock: minute-aligned and re-synced
-  // on tab wake, so the countdown and marker track the same wall clock the
-  // HH:MM display does — and flip day/night exactly at sunrise/sunset even
-  // between data refreshes.
-  const now = useMinuteNow();
+  // Per-minute tick from the shared store, the same one LocalClock reads:
+  // minute-aligned and re-synced on tab wake, so the countdown and marker
+  // track the same wall clock the HH:MM display does — and flip day/night
+  // exactly at sunrise/sunset even between data refreshes.
+  const now = useMinuteTick();
 
   const sunriseDate = toValidSunDate(sunrise);
   const sunsetDate = toValidSunDate(sunset);

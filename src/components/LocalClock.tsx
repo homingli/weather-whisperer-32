@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { useMinuteNow } from "@/hooks/useMinuteNow";
+import { useMinuteTick } from "@/hooks/useMinuteTick";
 import { formatInTimezone, appLocale } from "@/lib/utils";
 
 interface LocalClockProps {
@@ -11,10 +11,10 @@ interface LocalClockProps {
 /**
  * LocalClock — the HH:MM + date display.
  *
- * The timer itself lives in `useMinuteNow` so the sun-cycle strip follows
- * the exact same tick spec (minute-aligned first tick, visibilitychange
- * wake rebuild) from one implementation. Only this small subtree re-renders
- * per tick; the rest of the header stays referentially stable.
+ * The timer itself lives in `useMinuteTick` so the sun-cycle strip follows
+ * the exact same tick spec (minute-aligned ticks, visibilitychange wake
+ * rebuild) from one store. Only this small subtree re-renders per tick; the
+ * rest of the header stays referentially stable.
  *
  * A weather forecast is minute-accurate at best, so the clock shows HH:MM
  * (no seconds, on any viewport) and ticks once a minute — 60× fewer
@@ -22,7 +22,7 @@ interface LocalClockProps {
  */
 export const LocalClock = memo(({ timezone }: LocalClockProps) => {
   const { language } = useLanguage();
-  const nowMs = useMinuteNow();
+  const nowMs = useMinuteTick();
   const currentTime = new Date(nowMs);
 
   const locale = appLocale(language);

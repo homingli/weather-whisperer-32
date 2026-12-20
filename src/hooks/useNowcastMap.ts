@@ -32,18 +32,21 @@ export function useAutoplayStep(isPlaying: boolean, stepCount: number, onTick: (
 
 /**
  * Slow-network flag: turns true after the load state has held for
- * NOWCAST_SLOW_CHIP_MS, resets the moment it clears (success OR failure —
- * the error overlay / stale pill takes over from there).
+ * NOWCAST_SLOW_CHIP_MS, resets when the load state clears (success OR
+ * failure — the error overlay / stale pill takes over from there). The
+ * reset lives in the effect cleanup: the flag must clear when the loading
+ * session ends, and cleanup is exactly that transition point without a
+ * synchronous setState inside the effect body.
  */
 export function useSlowFlag(isLoading: boolean) {
   const [isSlow, setIsSlow] = useState(false);
   useEffect(() => {
-    if (!isLoading) {
-      setIsSlow(false);
-      return;
-    }
+    if (!isLoading) return;
     const id = setTimeout(() => setIsSlow(true), TIMING.NOWCAST_SLOW_CHIP_MS);
-    return () => clearTimeout(id);
+    return () => {
+      clearTimeout(id);
+      setIsSlow(false);
+    };
   }, [isLoading]);
   return isSlow;
 }
@@ -51,14 +54,18 @@ export function useSlowFlag(isLoading: boolean) {
 /**
  * Map basemap light/dark toggle that defaults to the app theme. The toggle
  * lets the user flip it independently; re-aligns whenever the app theme
- * changes.
+ * changes. The alignment is a render-phase state adjustment (React's
+ * "adjust state when a prop changes" pattern) instead of an effect, so the
+ * basemap matches the theme from the first paint.
  */
 export function useBasemapDark() {
-  const [basemapIsDark, setBasemapIsDark] = useState(false);
   const { resolvedTheme } = useTheme();
-  useEffect(() => {
+  const [basemapIsDark, setBasemapIsDark] = useState(resolvedTheme === 'dark');
+  const [alignedTheme, setAlignedTheme] = useState(resolvedTheme);
+  if (alignedTheme !== resolvedTheme) {
+    setAlignedTheme(resolvedTheme);
     setBasemapIsDark(resolvedTheme === 'dark');
-  }, [resolvedTheme]);
+  }
   const toggleBasemap = useCallback(() => setBasemapIsDark(v => !v), []);
   return { basemapIsDark, toggleBasemap };
 }

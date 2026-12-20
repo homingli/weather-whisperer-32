@@ -8,7 +8,8 @@
     // Pre-paint theme: ThemeProvider applies `dark` in a passive effect, so a
     // dark session would paint light until React runs. `theme-resolved` is the
     // last theme the provider computed — the best guess for `auto`. Mirrors
-    // initialResolvedTheme() in ThemeProvider.tsx; keep both in step.
+    // computeResolvedTheme() in ThemeProvider.tsx; keep both in step. The
+    // storage keys are hand-copied because this runs before the bundle.
     (function () {
       var dark = false;
       try {
