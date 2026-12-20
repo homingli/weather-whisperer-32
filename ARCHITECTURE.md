@@ -238,7 +238,7 @@ Weather Whisperer is a weather dashboard built with React and TypeScript. It use
 - `src/test/`: Vitest setup
   - `setup.ts`: Global test setup (jest-dom matchers, mocks, `vi.stubGlobal` for matchMedia)
   - `Integration.test.tsx`: Cross-component integration coverage for `CurrentWeather` + `HourlyForecast`
-- Entry points: `src/main.tsx` (root render) and `src/App.tsx` (providers, router, error boundary). Serverless: `api/feedback.ts` (files feedback as Linear issues; needs `LINEAR_API_KEY`, responds `not_configured` without it) and `api/nowcast.ts` (cropped district nowcast for `RainStartBanner` + sparse `mode=full` stream for `RainfallMapInner`). Native shells: `android/` and `ios/` (Capacitor builds, tracked on `mobile`).
+- Entry points: `src/main.tsx` (root render) and `src/App.tsx` (providers, router, error boundary). Serverless: `api/feedback.ts` (files feedback as Linear issues; needs `LINEAR_API_KEY`, responds `not_configured` without it) and `api/nowcast.ts` (cropped district nowcast for `RainStartBanner` + sparse `mode=full` stream for `RainfallMapInner`: rain rows plus the source's first row as a stamp, so a fully-dry file still carries its update time and the map reads "no rain" rather than a failed fetch). Native shells: `android/` and `ios/` (Capacitor builds, tracked on `mobile`).
 
 ## Key logic concepts
 
@@ -442,7 +442,7 @@ Timeouts throw → trigger React Query retry. No `Cache-Control` headers set or 
 `weather-last-known-v2` is the new persistence layer. The app reads it synchronously on mount, clears it on city switch, and overwrites it on every successful `fetchWeather` call. The envelope's `cityId` (lat/lon rounded to 2 decimal places) prevents cross-city paint. A schema version mismatch or parse error causes a silent drop rather than a crash.
 
 ## Testing strategy
-The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: true`). Coverage is split across layers (**760 tests**, 63 files on `mobile`):
+The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: true`). Coverage is split across layers (**765 tests**, 64 files on `mobile`):
 - **Unit tests** (lib/):
   - `src/lib/weather.test.ts` (2), `src/lib/weather/hko-codes.test.ts` (15), `src/lib/weather/storage.test.ts` (13), `src/lib/weather/deep-link.test.ts` (12): Open-Meteo client/WMO codes, recent-cities/last-known storage, shared-location deep links.
   - `src/lib/hko-weather.test.ts` (47), `src/lib/hko-aqhi.test.ts` (19): PSR helpers, station/district lookup, bounds, HKO icons, warning helpers, EPD AQHI RSS parsing.
@@ -459,11 +459,12 @@ The project uses **Vitest** with jsdom (`pool: 'vmThreads'`, `unstubGlobals: tru
   - `src/contexts/LanguageContext.test.tsx` (12), `src/contexts/ThemeContext.test.tsx` (10), `src/contexts/UnitsContext.test.tsx` (6), `src/contexts/FontSizeContext.test.tsx` (7).
 - **Component & page tests** (components/, pages/):
   - `src/components/CurrentWeather.test.tsx` (46), `src/components/HourlyForecast.test.tsx` (13), `src/components/DailyForecast.test.tsx` (5), `src/components/ShareForecastButton.test.tsx` (3), `src/components/LocalClock.test.tsx` (4), `src/components/AtAGlance.test.tsx` (13), `src/components/RainStartBanner.test.tsx` (15), `src/components/OfflineIndicator.test.tsx` (5), `src/components/WeatherAlerts.test.tsx` (12), `src/components/WeatherBanners.test.tsx` (10), `src/components/SettingsMenu.test.tsx` (24), `src/components/CitySearch.test.tsx` (7), `src/components/FeedbackDialog.test.tsx` (10), `src/components/HolidayBadge.test.tsx` (6), `src/components/HolidayConfetti.test.tsx` (7), `src/components/MobileSwiperDeck.test.tsx` (4), `src/components/MapLibreMap.test.tsx` (2), `src/components/RainfallMap.test.tsx` (7), `src/components/RainfallMapInner.test.tsx` (6), `src/components/MSCRainfallMap.test.tsx` (1), `src/pages/NotFound.test.tsx` (6).
+  - `src/pages/Index.test.tsx` (3): page wiring — the hourly payload reaches the chart and the hero by identity on desktop, on the mobile deck once armed (held at its skeleton before), and a missing payload degrades to one shared empty list. Every data hook and child is mocked; no other test renders the page.
 - **Integration tests**:
   - `src/test/Integration.test.tsx` (1): composes `CurrentWeather` + `HourlyForecast` with providers and fake timers.
   - `src/test/RechartsRender.test.tsx` (2): no-mock Recharts smoke — the real hourly `ComposedChart` renders in jsdom.
 - **Serverless & release-tooling tests**:
-  - `api/feedback.test.ts` (8), `api/nowcast.test.ts` (22), `scripts/commit-notes.test.mjs` (5).
+  - `api/feedback.test.ts` (8), `api/nowcast.test.ts` (24): crop and full modes, incl. the full stream's output for a fully-dry source run through the real client parser. `scripts/commit-notes.test.mjs` (5).
 
 Test infra: `matchMedia` stubbed globally in `src/test/setup.ts` via `vi.stubGlobal`; `unstubGlobals: true` in `vite.config.ts` auto-restores globals between tests.
 

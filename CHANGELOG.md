@@ -139,6 +139,11 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/): each
   it decides to fetch (a refresh click, or a scheduled refresh where the
   observatory has published a newer file); offline it keeps the last grid
   with the existing "couldn't refresh" notice.
+- **Rain map no longer reports a failed fetch on a rain-free day.** When
+  no rain is forecast anywhere in the region, the rain map's data feed
+  carried no rows at all, which the app read as a broken download. The
+  feed now always carries one timestamped row, so the map shows "No rain
+  detected right now".
 - **HK daily wind no longer shows 0 km/h.** The HKO daily forecast does
   not publish wind, so the parser seeds `windSpeedMax: 0` placeholders;
   the Open-Meteo merge only backfilled sunrise/sunset, so the 0 leaked

@@ -25,7 +25,13 @@
  * The full mode streams the whole domain, forwarding only value > 0 rows
  * (no crop box): the map's client parser already drops zeros, so filtering
  * here shrinks the wire payload from the ~2.7 MB source file to the sparse
- * rain rows without any client change. HKO's Last-Modified header is
+ * rain rows without any client change. One exception: the source's first
+ * schema-valid row is forwarded whatever its value. The client reads
+ * UpdateTime from the first data row, so a fully-dry day (no rain row
+ * anywhere in the domain) would otherwise arrive header-only and parse as a
+ * malformed body — the map reported "fetch failed" on every rainless day.
+ * With that one stamped zero row it renders the valid dry result instead.
+ * HKO's Last-Modified header is
  * forwarded (and CORS-exposed) so the map's HML-43 freshness probe — a HEAD
  * compare against the previous fetch before deciding to re-download — works
  * against this function instead of the raw file. lat/lon are deliberately
@@ -110,6 +116,31 @@ function isRainRow(line: string): boolean {
   return Number.isFinite(value) && value > 0;
 }
 
+/** Schema check with no value floor: fixed 5-column schema, non-empty
+ *  EndTime, numeric value. */
+function isSchemaRow(line: string): boolean {
+  const parts = line.split(',');
+  if (parts.length < 5 || !parts[1]) return false;
+  return Number.isFinite(Number.parseFloat(parts[4]));
+}
+
+/**
+ * Row filter for the full mode (shared by the stream and the buffered
+ * fallback). Rain rows always pass. The first schema-valid row passes
+ * whatever its value: a fully-dry file has no rain row at all, and the
+ * client needs one stamped row to tell "valid but dry" from a broken body
+ * (it drops the zero row itself after reading UpdateTime). Costs one extra
+ * row per response when the source starts dry.
+ */
+function fullRowFilter(): (line: string) => boolean {
+  let stamped = false;
+  return (line) => {
+    if (!isRainRow(line) && (stamped || !isSchemaRow(line))) return false;
+    stamped = true;
+    return true;
+  };
+}
+
 /**
  * Streaming line filter for the full mode: decodes upstream bytes
  * incrementally (TextDecoder keeps state across chunk boundaries), splits on
@@ -124,6 +155,7 @@ function rainRowFilterStream(): TransformStream<Uint8Array, Uint8Array> {
   const encoder = new TextEncoder();
   let partial = '';
   let headerSkipped = false;
+  const keep = fullRowFilter();
   const processLine = (
     rawLine: string,
     controller: TransformStreamDefaultController<Uint8Array>,
@@ -135,13 +167,14 @@ function rainRowFilterStream(): TransformStream<Uint8Array, Uint8Array> {
       return;
     }
     const line = rawLine.replace(/\r$/, '');
-    if (!line || !isRainRow(line)) return;
+    if (!line || !keep(line)) return;
     controller.enqueue(encoder.encode(line + '\n'));
   };
   return new TransformStream({
     // The response always starts with our canonical header line — even on a
-    // fully-dry day with zero forwarded rows (crop mode does the same), so
-    // the body is always a parseable CSV.
+    // fully-dry day with no rain row (the source's first row still goes out
+    // as the stamp; crop mode does the same), so the body is always a
+    // parseable CSV.
     start(controller) {
       controller.enqueue(encoder.encode(OUTPUT_HEADER + '\n'));
     },
@@ -304,9 +337,10 @@ async function fullModeNowcast(): Promise<Response> {
     try {
       const text = await upstream.text();
       // Same CR strip as the streaming filter so both paths emit identical bytes.
+      const keep = fullRowFilter();
       const body = [
         OUTPUT_HEADER,
-        ...text.split('\n').slice(1).map(l => l.replace(/\r$/, '')).filter(isRainRow),
+        ...text.split('\n').slice(1).map(l => l.replace(/\r$/, '')).filter(keep),
       ].join('\n');
       return new Response(body, { status: 200, headers: fullModeHeaders(lastModified) });
     } catch {

@@ -252,7 +252,10 @@ export function parseRainfallCSVText(csvText: string): {
     // value: HKO stamps every row with the same publish time, so a fully
     // dry payload (all 0.00 — every row dies at the value filter below)
     // must still carry its update time. Callers use it to tell "valid but
-    // dry" apart from a malformed body (see RainfallMapInner).
+    // dry" apart from a malformed body (see RainfallMapInner). The full-mode
+    // proxy forwards the source's first row for exactly this reason: it
+    // drops every other zero row, so on a rainless day that one is all the
+    // parser ever sees.
     if (!updateTime && parts[0] && parts[0].length >= 12) {
       updateTime = parseUpdateTime(parts[0]);
     }
