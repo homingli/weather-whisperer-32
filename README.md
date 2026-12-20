@@ -8,7 +8,9 @@ Weather Whisperer is a weather app that answers the questions behind the forecas
 
 **Get a straight answer about rain.** The app tells you plainly whether an umbrella is worth carrying. A "when will it rain?" banner tells you when rain is expected — or, if it is already raining, when it should ease — and the today-and-tomorrow strip shows each day's temperature range, with the chance of rain only when it is worth knowing about — at least one in five.
 
-**Look ahead by hours or by week.** An interactive chart traces the temperature through the next six hours with the chance of rain behind it, and a seven-day outlook carries you through the rest of the week.
+**Look ahead by hours or by week.** An interactive chart traces the temperature through the next eight hours with the chance of rain behind it, and a seven-day outlook carries you through the rest of the week.
+
+**Share the days or hours ahead.** A share icon on the hourly and seven-day forecast cards turns the upcoming weather into a short message — conditions, temperatures and rain chances, plus a link to that city in the app — ready for the group chat. Phones open the native share sheet; elsewhere the message is copied, ready to paste.
 
 **Check any city, in its own time.** Search for a place by name, let the app find you automatically, or jump back to your recent cities with one tap. Every forecast shows the local time of that city — useful when you are travelling or checking on family elsewhere.
 
@@ -43,11 +45,11 @@ pnpm install --ignore-scripts   # dependencies; lifecycle scripts are not run
 npm run dev   # http://localhost:8080 with hot reload
 ```
 
-Other useful commands: `npm run build` (production build), `npm run lint`, and `npm test` (add `--run` for a single pass). Node.js 20+ required.
+Other useful commands: `npm run build` (production build), `npm run lint`, `npm run typecheck`, and `npm test` (add `--run` for a single pass). Node.js 24 (`24.x`, see `.nvmrc`) required.
 
-The map uses a Carto vector basemap when `VITE_CARTO_API_KEY` is set and falls back to open tiles without it. `npm run audit:viewports` checks the app at every iPhone portrait width against layout regressions; see `scripts/audit/README.md`.
+The map uses a Carto vector basemap (`VITE_CARTO_API_KEY` is required for production builds via `vite build`; dev builds fall back to keyless Carto URLs and raster tiles). `npm run audit:viewports` checks the app at every iPhone portrait width against layout regressions; see `scripts/audit/README.md`.
 
-The in-app feedback form (`api/feedback.ts`) files submissions as Linear issues and needs `LINEAR_API_KEY` in the Vercel project environment (all environments); without it the endpoint responds `not_configured` and the app shows an error toast. Native (Capacitor) builds must also set `VITE_API_BASE=https://weather-whisperer.vercel.app` so the form reaches the deployed endpoint cross-origin — web builds leave it unset and use the same-origin path.
+The in-app feedback form (`api/feedback.ts`) files submissions as Linear issues and needs `LINEAR_API_KEY` in the Vercel project environment (all environments); without it the endpoint responds `not_configured` and the app shows an error toast. Native (Capacitor) builds must also set `VITE_API_BASE=https://weather-whisperer.vercel.app` so `/api/feedback` and `/api/nowcast` reach the deployed endpoints cross-origin — web builds leave it unset and use same-origin paths.
 
 ## Documentation
 

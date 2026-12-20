@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { RefreshCw, CloudRain } from 'lucide-react';
 import { useLanguage, formatString } from '@/contexts/LanguageContext';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { MSC, VANCOUVER_BBOX, VANCOUVER_CENTER } from '@/lib/constants';
 import { buildMscStepTimes, formatStepTime, formatObservationTime, vancouverTimeZoneAbbr, buildProbeUrl } from '@/lib/msc-wms';
 import { markMscMapMounted } from '@/lib/msc-prefetch';
@@ -159,7 +160,10 @@ export default function MSCRainfallMapInner({
 
   // D-008: when the displayed analysis is older than 6h (possible in the
   // up-to-2h window before the next HRDPS run publishes), surface its age.
-  const analysisAgeHours = useMemo(() => (Date.now() - runStart.getTime()) / 3600_000, [runStart]);
+  // "Now" is the shared minute tick — a live Date.now() call inside a useMemo
+  // would be an impure render read; minute precision is ample for a 6h gate.
+  const nowMs = useMinuteTick();
+  const analysisAgeHours = useMemo(() => (nowMs - runStart.getTime()) / 3600_000, [nowMs, runStart]);
   const showUsingLastAnalysis = analysisAgeHours > 6;
 
   // WMS layer params — the `time` value drives which forecast step renders.
@@ -248,6 +252,16 @@ export default function MSCRainfallMapInner({
   // Keep map a few steps wider than Leaflet-era bounds; mobile gets one extra.
   const minZoom = isMobile ? 6 : 7;
 
+  // Lock the map only until the FIRST tile batch renders (so a blank basemap
+  // doesn't mislead about coverage), then release permanently. Do NOT key the
+  // lock on tileLoading: a tile map fires 'loading' on every pan/zoom batch,
+  // so locking on it would disable dragging/scroll-zoom the moment the user
+  // starts interacting — the HKO map keys on its one-shot CSV fetch instead
+  // (review finding: MSC map was not movable by mouse).
+  // Declared before the viewport effect below consumes mapRef — the compiler
+  // flags lexical use-before-declaration even inside effect bodies.
+  const { mapRef, handleMapRef } = useMapLockRef(hasLoadedOnce);
+
   // Fit the viewport to the Vancouver bbox once (or on user-location change),
   // mirroring the HKO map's viewport-init behavior.
   useEffect(() => {
@@ -265,15 +279,9 @@ export default function MSCRainfallMapInner({
       }
       viewportInit.current = true;
     }
-  }, [userLocation]);
-
-  // Lock the map only until the FIRST tile batch renders (so a blank basemap
-  // doesn't mislead about coverage), then release permanently. Do NOT key the
-  // lock on tileLoading: a tile map fires 'loading' on every pan/zoom batch,
-  // so locking on it would disable dragging/scroll-zoom the moment the user
-  // starts interacting — the HKO map keys on its one-shot CSV fetch instead
-  // (review finding: MSC map was not movable by mouse).
-  const { mapRef, handleMapRef } = useMapLockRef(hasLoadedOnce);
+    // mapRef is a stable ref object from useMapLockRef — listed for the
+    // exhaustive-deps check, never changes identity.
+  }, [userLocation, mapRef]);
 
   // Manual step selection (slider or label click) pauses autoplay.
   const selectStep = useCallback((index: number) => {

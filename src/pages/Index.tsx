@@ -1,6 +1,7 @@
 import { useMemo, useCallback, lazy, Suspense, useEffect, useState, useRef } from 'react';
 import { CurrentWeather } from '@/components/CurrentWeather';
 import type { MobileSwiperDeckHandle } from '@/components/MobileSwiperDeck';
+import type { HourlyForecast } from '@/lib/weather';
 
 import { FetchingStatus } from '@/components/FetchingStatus';
 import { LocalClock } from '@/components/LocalClock';
@@ -79,6 +80,12 @@ const PLACEHOLDER_CURRENT = {
   weatherCode: 3,
 };
 
+// Stand-in for a missing hourly payload (a source that sent none). Shared
+// so both children see one stable identity: a fresh `[]` literal per render
+// would defeat memo() on CurrentWeather (its umbrella check keys on the
+// array identity) — same rationale as PLACEHOLDER_CURRENT above.
+const EMPTY_HOURLY: HourlyForecast[] = [];
+
 // Mobile deck slide indices — must match the child order passed to
 // MobileSwiperDeck below (0 = current weather, 1 = hourly, 2 = 7-day,
 // 3 = rainfall map when the city is inside nowcast coverage).
@@ -107,6 +114,12 @@ const Index = () => {
     selectedCity?.longitude,
     lang,
   );
+
+  // Warning modal wiring — declared before the callbacks that consume it
+  // (the compiler flags lexical use-before-declaration even inside closures
+  // that only run after render).
+  const [pulseTrigger, setPulseTrigger] = useState(0);
+  const [selectedWarningCode, setSelectedWarningCode] = useState<string | null>(null);
 
   const handleForceRefresh = useCallback(async () => {
     await refetch();
@@ -205,9 +218,19 @@ const Index = () => {
 
   const cityKey = selectedCity ? `${selectedCity.latitude},${selectedCity.longitude}` : null;
   const warningDiff = useWarningChangeDetector(effectiveWarnings, `${cityKey}:${baselineNonce}`);
-  const [pulseTrigger, setPulseTrigger] = useState(0);
-  const [selectedWarningCode, setSelectedWarningCode] = useState<string | null>(null);
   const lastConsumedDiff = useRef<typeof warningDiff | null>(null);
+
+  // Pulse replay counter — advanced during render when a fresh non-empty
+  // diff arrives (render-phase adjustment; the toast effect below owns the
+  // side-effecting part of the same transition).
+  const [lastPulsedDiff, setLastPulsedDiff] = useState<typeof warningDiff | null>(null);
+  const hasWarningChange = warningDiff.added.length > 0 || warningDiff.removed.length > 0;
+  if (hasWarningChange && lastPulsedDiff !== warningDiff) {
+    setLastPulsedDiff(warningDiff);
+    if (warningDiff.added.length > 0) {
+      setPulseTrigger(n => n + 1);
+    }
+  }
 
   useEffect(() => {
     if (warningDiff === lastConsumedDiff.current) return;
@@ -229,9 +252,6 @@ const Index = () => {
     for (const w of warningDiff.removed) {
       const displayName = t(`warnings.${w.code}`, w.name);
       toast(formatString(t('alerts.toast.cancelled'), displayName), { duration: 5000 });
-    }
-    if (warningDiff.added.length > 0) {
-      setPulseTrigger(n => n + 1);
     }
   }, [warningDiff, t]);
 
@@ -292,12 +312,15 @@ const Index = () => {
   useEffect(() => {
     if (!holidayCountdown?.isToday) return;
     const holidayDate = holidayCountdown.holiday.date;
+    // Computed outside the try: the compiler supports only plain value
+    // computation in try blocks, and the localStorage reads/writes are the
+    // only fallible part here.
+    const name = lang === 'tc'
+      ? holidayCountdown.holiday.nameTc
+      : holidayCountdown.holiday.nameEn;
     try {
       if (localStorage.getItem(STORAGE_KEYS.EGG_HOLIDAY_TOAST) !== holidayDate) {
         localStorage.setItem(STORAGE_KEYS.EGG_HOLIDAY_TOAST, holidayDate);
-        const name = lang === 'tc'
-          ? holidayCountdown.holiday.nameTc
-          : holidayCountdown.holiday.nameEn;
         toast(formatString(t('glance.holidayEggToast'), name), { icon: '🎉' });
       }
     } catch {
@@ -392,7 +415,12 @@ const Index = () => {
                 />
               </Suspense>
             )}
-            <Suspense fallback={<div tabIndex={-1} className="h-12 w-12" aria-hidden="true" />}>
+            {/* Fallback mirrors the trigger's box (w-12 sm:w-14, min-h-11
+                sm:min-h-14) so the header keeps its column width while the
+                chunk loads. At h-12 w-12 it was 8 px narrower on sm+, and
+                the jump when the chunk resolved scored a 0.55 layout shift
+                on about half of throttled desktop cold loads. */}
+            <Suspense fallback={<div tabIndex={-1} className="h-full min-h-11 sm:min-h-14 w-12 sm:w-14" aria-hidden="true" />}>
               <SettingsMenu currentCity={selectedCity} recentCities={recentCities} onCitySelect={handleCitySelect} onRefresh={handleForceRefresh} />
             </Suspense>
             {deferredPrompt && !isInstalled && (
@@ -536,7 +564,7 @@ const Index = () => {
                       <CurrentWeather
                         compact
                         weather={weather.current ?? PLACEHOLDER_CURRENT}
-                        hourlyForecast={weather.hourly || []}
+                        hourlyForecast={weather.hourly ?? EMPTY_HOURLY}
                         dailyForecast={weather?.daily?.[0]}
                         sunrise={todaySun.sunrise}
                         sunset={todaySun.sunset}
@@ -549,7 +577,7 @@ const Index = () => {
                           skeleton until the deck is armed (deckArmed). */}
                       {deckArmed ? (
                         <Suspense fallback={HOURLY_SLIDE_FALLBACK}>
-                          <HourlyForecast forecast={weather.hourly || []} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
+                          <HourlyForecast forecast={weather.hourly ?? EMPTY_HOURLY} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
                         </Suspense>
                       ) : HOURLY_SLIDE_FALLBACK}
 
@@ -612,7 +640,7 @@ const Index = () => {
                   <div className="space-y-6">
                     <CurrentWeather
                       weather={weather.current ?? PLACEHOLDER_CURRENT}
-                      hourlyForecast={weather.hourly || []}
+                      hourlyForecast={weather.hourly ?? EMPTY_HOURLY}
                       dailyForecast={weather?.daily?.[0]}
                       sunrise={todaySun.sunrise}
                       sunset={todaySun.sunset}
@@ -640,7 +668,7 @@ const Index = () => {
                   {/* Secondary Row: Split Forecasts */}
                   <div ref={dailySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 items-stretch">
                     <Suspense fallback={<Skeleton className="h-[300px] rounded-xl bg-muted/20" />}>
-                      <HourlyForecast forecast={weather.hourly || []} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
+                      <HourlyForecast forecast={weather.hourly ?? EMPTY_HOURLY} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
                     </Suspense>
 
                     <Suspense fallback={<Skeleton className="h-[300px] rounded-xl bg-muted/20" />}>

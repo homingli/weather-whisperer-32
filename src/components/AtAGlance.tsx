@@ -110,6 +110,10 @@ function DayGroup({
   // line clean — a checkmark would read as noise next to icons).
   const showPrecip = forecast.precipitationProbabilityMax >= 20;
   const precipPct = Math.round(forecast.precipitationProbabilityMax);
+  // Not a component created during render: getWeatherIconNode returns a
+  // stable Lucide icon from the module-level ICON_MAP, so there is no state
+  // to reset. The lint can't see through the lookup and reports at the JSX
+  // site, so opt that line out.
   const Icon = getWeatherIconNode(forecast.weatherCode, true);
   const high = formatTemperature(forecast.temperatureMax, units);
   const low = formatTemperature(forecast.temperatureMin, units);
@@ -124,6 +128,7 @@ function DayGroup({
       >
         {separator && <span aria-hidden="true">·</span>}
         <span className="kicker">{label}</span>
+        {/* oxlint-disable-next-line react/static-components */}
         <Icon
           className="h-4 w-4 shrink-0 text-foreground"
           strokeWidth={1.75}

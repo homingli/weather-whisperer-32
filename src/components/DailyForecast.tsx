@@ -64,13 +64,25 @@ export const DailyForecast = memo(({ forecast, timezone, cityName, shareUrl }: D
       const dayDate = inputDate instanceof Date ? inputDate : new Date(inputDate);
       if (isNaN(dayDate.getTime())) return "";
 
+      // Timezone math first, plain values only — the compiler supports only
+      // simple computation inside try blocks, so the conditionals compare
+      // after the fallible calls have settled. The catch returns, so these
+      // are definitely assigned past the try.
+      let dayYmd: string;
+      let todayYmd: string;
+      let tomorrowYmd: string;
       try {
-        const dayYmd = ymdInTimezone(dayDate, tz);
-        const todayYmd = ymdInTimezone(new Date(), tz);
-        if (dayYmd && dayYmd === todayYmd) return t("daily.today");
-        const tomorrowYmd = tomorrowYmdInTimezone(tz);
-        if (dayYmd && dayYmd === tomorrowYmd) return t("daily.tomorrow");
+        dayYmd = ymdInTimezone(dayDate, tz);
+        todayYmd = ymdInTimezone(new Date(), tz);
+        tomorrowYmd = tomorrowYmdInTimezone(tz);
+      } catch {
+        return "";
+      }
 
+      if (dayYmd && dayYmd === todayYmd) return t("daily.today");
+      if (dayYmd && dayYmd === tomorrowYmd) return t("daily.tomorrow");
+
+      try {
         return formatInTimezone(dayDate, appLocale(language), {
           timeZone: tz,
           weekday: "short",

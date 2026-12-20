@@ -39,7 +39,9 @@ single short-row SE width can't hide height-sensitive bugs.
 
 | State | What it loads |
 |---|---|
-| `hk-main` | Hong Kong (HKO + Open-Meteo merge; 3 swiper slides incl. the HK rainfall map card) |
+| `hk-main` | Hong Kong (HKO + Open-Meteo merge; 4 swiper slides incl. the HK rainfall map card) |
+| `hk-hourly` | HK + swipe to slide 1 (8-hour hourly chart) |
+| `hk-daily` | HK + swipe to slide 2 (7-day forecast chart) |
 | `hk-map` | HK + swipe to slide 3 (HK nowcast map, synthetic 2-step grid) |
 | `hk-settings` | HK + the settings dropdown opened |
 | `hk-alerts` | HK + two dev-simulated warnings (`__devWarnings.add`) → alert badges + toasts |
@@ -133,5 +135,5 @@ stubbed out) are needed, so the run is reproducible from a clean checkout.
 The numeric checks catch page-level regressions; they cannot judge
 "cramped but not overflowing", dead space at the wide end, or tap-target
 comfort. Open `scripts/audit/shots/<state>@<width>x<height>.png` for those
-judgments after each run. The 72 matrix screenshots cover every state at
-every width.
+judgments after each run. The 88 matrix screenshots cover every state at
+every width (11 states × 8 widths).

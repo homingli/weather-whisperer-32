@@ -35,6 +35,7 @@ describe('ThemeContext auto mode + sun location', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    document.documentElement.classList.remove('dark');
   });
 
   it('resolves to light when current time is between sunrise and sunset', () => {
@@ -119,6 +120,50 @@ describe('ThemeContext auto mode + sun location', () => {
     act(() => readTheme().setMode('dark'));
     act(() => readTheme().setSunLocation(EQUATOR));
 
+    expect(readTheme().resolvedTheme).toBe('dark');
+    // Persisted for the pre-paint script in index.html.
+    expect(localStorage.getItem('theme-resolved')).toBe('dark');
+  });
+
+  // The pre-paint script in index.html paints `theme-resolved` before React
+  // runs. The provider must start on that same theme, or an auto session at
+  // night with a light OS preference flips light at mount and back to dark
+  // once the sun location lands.
+  it('auto mode starts on the persisted resolved theme, not system preference', () => {
+    localStorage.setItem('theme-resolved', 'dark');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-15T12:00:00Z')); // noon at the equator
+
+    render(<ThemeProvider><ThemeProbe /></ThemeProvider>);
+
+    // matchMedia mock says light; the mount render must keep the painted dark.
+    expect(readTheme().resolvedTheme).toBe('dark');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    // A location arrives and the sun decides: noon is light, and the new
+    // value replaces the stale one for the next cold start.
+    act(() => readTheme().setSunLocation(EQUATOR));
+    expect(readTheme().resolvedTheme).toBe('light');
+    expect(localStorage.getItem('theme-resolved')).toBe('light');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+  });
+
+  // The no-sun fallback is the latest decision, not the value read at mount:
+  // once the sun has decided, clearing the city must not fall back to the
+  // theme (or the OS preference) the session started on.
+  it('clearing the city keeps the theme the sun last decided', () => {
+    localStorage.setItem('theme-resolved', 'light');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-15T03:00:00Z')); // 3am at the equator
+
+    render(<ThemeProvider><ThemeProbe /></ThemeProvider>);
+    act(() => readTheme().setSunLocation(EQUATOR));
+    expect(readTheme().resolvedTheme).toBe('dark');
+
+    act(() => readTheme().setSunLocation(null));
+
+    // matchMedia mock says light and the mount-time value was light: the
+    // theme stays on the night decision.
     expect(readTheme().resolvedTheme).toBe('dark');
   });
 
