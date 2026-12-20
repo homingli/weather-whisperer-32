@@ -19,7 +19,8 @@
   },
   "ignorePatterns": [
     "dist",
-    "android"
+    "android",
+    "brag-output"
   ],
   "overrides": [
     {

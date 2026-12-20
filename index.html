@@ -4,6 +4,29 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <script>
+    // Pre-paint theme: ThemeProvider applies `dark` in a passive effect, so a
+    // dark session would paint light until React runs. `theme-resolved` is the
+    // last theme the provider computed — the best guess for `auto`. Mirrors
+    // computeResolvedTheme() in ThemeProvider.tsx; keep both in step. The
+    // storage keys are hand-copied because this runs before the bundle.
+    (function () {
+      var dark = false;
+      try {
+        var mode = localStorage.getItem('theme-mode');
+        var resolved = mode === 'light' || mode === 'dark'
+          ? mode
+          : localStorage.getItem('theme-resolved');
+        if (resolved !== 'light' && resolved !== 'dark') {
+          resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        dark = resolved === 'dark';
+      } catch (e) {
+        dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      }
+      if (dark) document.documentElement.classList.add('dark');
+    })();
+  </script>
   <title>Weather Forecast - Current Conditions &amp; 7-Day Outlook</title>
   <meta name="description"
     content="Check current weather, temperature, rain chance, hourly and 7-day forecasts for any city worldwide.">
@@ -26,8 +49,7 @@
     content="Check current weather, temperature, rain chance, hourly and 7-day forecasts for any city worldwide.">
   <meta name="twitter:description"
     content="Check current weather, temperature, rain chance, hourly and 7-day forecasts for any city worldwide.">
-  <link rel="icon" type="image/x-icon"
-    href="https://storage.googleapis.com/gpt-engineer-file-uploads/2MyMDTCzMvdXmEpT7J2A2T1gusI2/uploads/1765946972802-22e6cf57-d76b-4056-88a0-4c04be767c19.png">
+  <link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon-48x48.png">
   <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="preconnect" href="https://api.open-meteo.com" crossorigin>

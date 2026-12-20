@@ -10,7 +10,9 @@ const VALID_MODES: ReadonlySet<ThemeMode> = new Set<ThemeMode>(['auto', 'light',
 // System dark preference as an external store: read in render via
 // useSyncExternalStore instead of a matchMedia call inside the theme
 // computation (which would be an impure render read), with a live
-// subscription so the fallback tracks OS switches without a poll.
+// subscription so it can change under a mounted provider. It only decides
+// the theme while nothing is resolved yet (a first-ever visit before any
+// sun decision) — the same order the pre-paint script in index.html uses.
 const PREFERS_DARK_QUERY = '(prefers-color-scheme: dark)';
 function subscribePrefersDark(onChange: () => void) {
   const mql = window.matchMedia(PREFERS_DARK_QUERY);
@@ -24,16 +26,26 @@ function getPrefersDarkServer() {
   return false;
 }
 
+// Last theme the provider resolved, as the pre-paint script in index.html
+// read it. Null on a first-ever visit (nothing persisted yet).
+function readResolvedTheme(): ResolvedTheme | null {
+  const stored = localStorage.getItem(STORAGE_KEYS.THEME_RESOLVED);
+  return stored === 'dark' || stored === 'light' ? stored : null;
+}
+
 // Pure theme resolution, hoisted out of render so every input is explicit:
 // explicit mode wins; auto mode reads day/night from the location's sun
-// times and falls back to the system preference when no city is selected
-// (or the location sits in polar day/night, where sun times don't exist).
+// times. With no sun decision — no city selected yet, or polar day/night
+// where sun times don't exist — it keeps `lastResolved`, the theme already
+// on screen, so a render cannot undo what the pre-paint script painted. The
+// system preference only decides when there is none.
 // `nowMs` comes from useMinuteTick so an open page re-evaluates as the clock
 // crosses sunrise/sunset without any timer churn in the provider itself.
 function computeResolvedTheme(
   mode: ThemeMode,
   sunLocation: SunLocation | null,
   nowMs: number,
+  lastResolved: ResolvedTheme | null,
   prefersDark: boolean,
 ): ResolvedTheme {
   if (mode === 'light') return 'light';
@@ -48,7 +60,7 @@ function computeResolvedTheme(
       return isDay ? 'light' : 'dark';
     }
   }
-  return prefersDark ? 'dark' : 'light';
+  return lastResolved ?? (prefersDark ? 'dark' : 'light');
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -62,6 +74,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setSunLocationState(location);
   }, []);
 
+  // Seeded from the same value the pre-paint script in index.html already
+  // painted, so the mount render cannot flip the theme. Mirrors the script —
+  // keep both in step.
+  const [lastResolved, setLastResolved] = useState<ResolvedTheme | null>(() => readResolvedTheme());
+
   const prefersDark = useSyncExternalStore(subscribePrefersDark, getPrefersDark, getPrefersDarkServer);
   const nowMs = useMinuteTick();
 
@@ -72,17 +89,28 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // context value referentially stable between actual theme flips, so
   // consumers bail out of the tick re-renders.
   const resolvedTheme = useMemo(
-    () => computeResolvedTheme(mode, sunLocation, nowMs, prefersDark),
-    [mode, sunLocation, nowMs, prefersDark],
+    () => computeResolvedTheme(mode, sunLocation, nowMs, lastResolved, prefersDark),
+    [mode, sunLocation, nowMs, lastResolved, prefersDark],
   );
+
+  // Render-phase adjustment (the compiler's sanctioned alternative to a
+  // setState-in-effect pair): once the sun or an explicit mode has decided,
+  // that decision becomes the no-sun fallback for later renders — a city
+  // cleared, a polar location, a switch back to auto. The guard compares
+  // against the state itself, so it settles after one re-render.
+  if (lastResolved !== resolvedTheme) {
+    setLastResolved(resolvedTheme);
+  }
 
   // Apply theme to document
   useEffect(() => {
-    const root = document.documentElement;
-    if (resolvedTheme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+    document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
+    // Persist for the next cold start: the pre-paint script in index.html
+    // reads it to paint the right background before React runs.
+    try {
+      localStorage.setItem(STORAGE_KEYS.THEME_RESOLVED, resolvedTheme);
+    } catch {
+      // Storage disabled — the next start falls back to the system preference.
     }
   }, [resolvedTheme]);
 

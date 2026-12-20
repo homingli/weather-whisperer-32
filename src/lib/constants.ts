@@ -49,6 +49,11 @@ export const STRONG_WIND_GUST_KMH = 50;
 export const STORAGE_KEYS = {
   LANGUAGE: 'weather-language',
   THEME_MODE: 'theme-mode',
+  /** Last theme ThemeProvider resolved (`'dark' | 'light'`, raw string).
+   *  Read by the pre-paint script in index.html so a dark session never
+   *  paints a light first frame — the provider only applies the class in a
+   *  passive effect, after first paint. */
+  THEME_RESOLVED: 'theme-resolved',
   /** User's preferred unit system: 'metric' (default) or 'us'. */
   UNITS: 'weather-units',
   /** User's preferred UI text scale: 'small' | 'medium' (default) | 'large'.
@@ -164,6 +169,15 @@ export const TIMING = {
   THEME_AUTO_TICK_MS: 5 * 60 * 1000,
   /** Rainfall timeline autoplay step interval */
   RAINFALL_AUTOPLAY_MS: 1500,
+  /** Mobile deck: cap on the idle wait before the two off-screen chart slides
+   *  mount, once weather data is in. Bounds requestIdleCallback, which fires
+   *  at the first idle moment — usually long before this. */
+  DECK_ARM_IDLE_TIMEOUT_MS: 3000,
+  /** The same wait on engines without requestIdleCallback. Safari and iOS
+   *  ship it only behind a flag, so every iPhone session pays this in full as
+   *  a flat timer; it is shorter than the idle cap because nothing is waiting
+   *  for an idle moment that never comes. */
+  DECK_ARM_FALLBACK_MS: 1500,
   /** How long a load must hold before the nowcast map surfaces the
    *  slow-connection chip (so the spinner doesn't read as stuck). */
   NOWCAST_SLOW_CHIP_MS: 10_000,

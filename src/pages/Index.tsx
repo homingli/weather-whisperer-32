@@ -1,6 +1,7 @@
 import { useMemo, useCallback, lazy, Suspense, useEffect, useState, useRef } from 'react';
 import { CurrentWeather } from '@/components/CurrentWeather';
 import type { MobileSwiperDeckHandle } from '@/components/MobileSwiperDeck';
+import type { HourlyForecast } from '@/lib/weather';
 
 import { FetchingStatus } from '@/components/FetchingStatus';
 import { LocalClock } from '@/components/LocalClock';
@@ -19,7 +20,7 @@ import {
 } from '@/lib/devWarningSimulator';
 import { isInHongKong, isInRainfallRegion, translateStationName, translateDistrictName, getWarningIcon } from '@/lib/hko-weather';
 import { buildShareCityLabel, buildDeepLinkUrl } from '@/lib/share-forecast';
-import { PLACEHOLDER_SENTINEL, isInVancouverBox, STORAGE_KEYS } from '@/lib/constants';
+import { PLACEHOLDER_SENTINEL, isInVancouverBox, STORAGE_KEYS, TIMING } from '@/lib/constants';
 import { prefetchMscNowcast } from '@/lib/msc-prefetch';
 import { useLanguage, formatString } from '@/contexts/LanguageContext';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -79,11 +80,23 @@ const PLACEHOLDER_CURRENT = {
   weatherCode: 3,
 };
 
+// Stand-in for a missing hourly payload (a source that sent none). Shared
+// so both children see one stable identity: a fresh `[]` literal per render
+// would defeat memo() on CurrentWeather (its umbrella check keys on the
+// array identity) — same rationale as PLACEHOLDER_CURRENT above.
+const EMPTY_HOURLY: HourlyForecast[] = [];
+
 // Mobile deck slide indices — must match the child order passed to
 // MobileSwiperDeck below (0 = current weather, 1 = hourly, 2 = 7-day,
 // 3 = rainfall map when the city is inside nowcast coverage).
 const DECK_DAILY_SLIDE = 2;
 const DECK_NOWCAST_SLIDE = 3;
+
+// The two chart slides' Suspense fallbacks. Module-level so a slide held at
+// its skeleton (deck not armed yet — see deckArmed) and the same slide once
+// armed but still loading its chunk paint the identical placeholder.
+const HOURLY_SLIDE_FALLBACK = <Skeleton className="h-full rounded-xl bg-muted/20 editorial-card" />;
+const DAILY_SLIDE_FALLBACK = <Skeleton className="h-full rounded-xl bg-muted/20" />;
 
 // Konami for the confetti egg: c-c-f-f, each press within 1.5s of the
 // previous. Module-level so useKeySequence's effect deps stay stable.
@@ -247,6 +260,45 @@ const Index = () => {
   // matchMedia listener (useIsMobile).
   const isMobile = useIsMobile();
 
+  // ── Mobile deck: off-screen slides mount late ──
+  // The chart slides and the map slide are off-screen at start-up, yet
+  // mounting their Recharts charts and MapLibre scene inside the first task
+  // delays the hero. Each waits for its own trigger; desktop is untouched.
+  //
+  // Charts — `deckArmed`. The slides hold their skeletons until the earliest
+  // of an interaction on the deck (capture handlers on the wrapper below), a
+  // glance-strip tap that jumps the deck, or idle once weather data is in —
+  // a timer on Safari, which ships no requestIdleCallback.
+  const [deckArmed, setDeckArmed] = useState(false);
+  const armDeck = useCallback(() => setDeckArmed(true), []);
+  useEffect(() => {
+    if (!isMobile || !weather || deckArmed) return;
+    const arm = () => setDeckArmed(true);
+    if (window.requestIdleCallback) {
+      const id = window.requestIdleCallback(arm, { timeout: TIMING.DECK_ARM_IDLE_TIMEOUT_MS });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = setTimeout(arm, TIMING.DECK_ARM_FALLBACK_MS);
+    return () => clearTimeout(id);
+  }, [isMobile, weather, deckArmed]);
+
+  // Map — `mapArmed`, flipped by the deck as a transition toward the map
+  // slide starts (MobileSwiperDeck.onSlideChangeStart). The deck clips its
+  // off-screen slides, so the map shells skip their IntersectionObserver on
+  // mobile and `mount` alone opens the gate.
+  const [mapArmed, setMapArmed] = useState(false);
+  const armMapWhenApproach = useCallback((activeIndex: number) => {
+    if (activeIndex >= DECK_NOWCAST_SLIDE - 1) setMapArmed(true);
+  }, []);
+
+  // Keyboard navigation walks into the slides by focus, never by a deck
+  // transition, so any key inside the deck arms the map as well — otherwise
+  // Tab would arrive at a map slide that never mounts.
+  const armDeckByKey = useCallback(() => {
+    setDeckArmed(true);
+    setMapArmed(true);
+  }, []);
+
   // ── Easter egg: confetti ──
   // Plays once per app open when the shown day IS a HK public holiday, and
   // replays on EVERY c-c-f-f konami: the play key is a sum, so a manual
@@ -289,6 +341,8 @@ const Index = () => {
 
   const revealDailyForecast = useCallback(() => {
     if (isMobile) {
+      // The deck is jumped without a touch on its wrapper — arm it here.
+      setDeckArmed(true);
       mobileSwiperRef.current?.slideTo(DECK_DAILY_SLIDE, 400);
       return;
     }
@@ -303,6 +357,7 @@ const Index = () => {
 
   const revealNowcast = useCallback(() => {
     if (isMobile) {
+      setDeckArmed(true);
       mobileSwiperRef.current?.slideTo(DECK_NOWCAST_SLIDE, 400);
       return;
     }
@@ -360,7 +415,12 @@ const Index = () => {
                 />
               </Suspense>
             )}
-            <Suspense fallback={<div tabIndex={-1} className="h-12 w-12" aria-hidden="true" />}>
+            {/* Fallback mirrors the trigger's box (w-12 sm:w-14, min-h-11
+                sm:min-h-14) so the header keeps its column width while the
+                chunk loads. At h-12 w-12 it was 8 px narrower on sm+, and
+                the jump when the chunk resolved scored a 0.55 layout shift
+                on about half of throttled desktop cold loads. */}
+            <Suspense fallback={<div tabIndex={-1} className="h-full min-h-11 sm:min-h-14 w-12 sm:w-14" aria-hidden="true" />}>
               <SettingsMenu currentCity={selectedCity} recentCities={recentCities} onCitySelect={handleCitySelect} onRefresh={handleForceRefresh} />
             </Suspense>
             {deferredPrompt && !isInstalled && (
@@ -462,7 +522,13 @@ const Index = () => {
 
               {/* ── Mobile: horizontal swipe card deck ── */}
               {isMobile && (
-                <div className="flex flex-col flex-1 min-h-0 mt-3 animate-fade-in">
+                <div
+                  className="flex flex-col flex-1 min-h-0 mt-3 animate-fade-in"
+                  onPointerDownCapture={armDeck}
+                  onTouchStartCapture={armDeck}
+                  onWheelCapture={armDeck}
+                  onKeyDownCapture={armDeckByKey}
+                >
                   {/* Glance strip stays above the deck so it is glanceable on
                       every slide (hero + hourly/daily live on separate swipe
                       slides on mobile; see AtAGlance). The rain-start banner
@@ -489,6 +555,7 @@ const Index = () => {
                   <Suspense fallback={<Skeleton className="swiper-mobile-deck rounded-xl bg-muted/20" />}>
                     <MobileSwiperDeck
                       ref={mobileSwiperRef}
+                      onSlideChangeStart={armMapWhenApproach}
                       // Carve a hole between bullets 2 and 3 for the holiday
                       // chip below; only while the badge has something to show.
                       bulletGapAfterIndex={holidayCountdown ? 1 : undefined}
@@ -497,7 +564,7 @@ const Index = () => {
                       <CurrentWeather
                         compact
                         weather={weather.current ?? PLACEHOLDER_CURRENT}
-                        hourlyForecast={weather.hourly || []}
+                        hourlyForecast={weather.hourly ?? EMPTY_HOURLY}
                         dailyForecast={weather?.daily?.[0]}
                         sunrise={todaySun.sunrise}
                         sunset={todaySun.sunset}
@@ -506,25 +573,31 @@ const Index = () => {
                         headline={weather.headline}
                       />
 
-                      {/* Slide 2: Hourly forecast, full height */}
-                      <Suspense fallback={<Skeleton className="h-full rounded-xl bg-muted/20 editorial-card" />}>
-                        <HourlyForecast forecast={weather.hourly || []} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
-                      </Suspense>
+                      {/* Slide 2: Hourly forecast, full height. Held at its
+                          skeleton until the deck is armed (deckArmed). */}
+                      {deckArmed ? (
+                        <Suspense fallback={HOURLY_SLIDE_FALLBACK}>
+                          <HourlyForecast forecast={weather.hourly ?? EMPTY_HOURLY} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
+                        </Suspense>
+                      ) : HOURLY_SLIDE_FALLBACK}
 
                       {/* Slide 3: 7-day forecast, full height (own slide so the
                           7-column strip keeps enough width at 320–390 px
                           instead of squeezing beside/above hourly) */}
-                      <Suspense fallback={<Skeleton className="h-full rounded-xl bg-muted/20" />}>
-                        <DailyForecast forecast={weather.daily || []} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
-                      </Suspense>
+                      {deckArmed ? (
+                        <Suspense fallback={DAILY_SLIDE_FALLBACK}>
+                          <DailyForecast forecast={weather.daily || []} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
+                        </Suspense>
+                      ) : DAILY_SLIDE_FALLBACK}
 
-                      {/* Slide 4: Rainfall map (PRD or Vancouver) */}
+                      {/* Slide 4: Rainfall map (PRD or Vancouver). `mount` opens
+                          as the deck approaches this slide (mapArmed). */}
                       {nowcastVisible && (
                         <Suspense fallback={<Skeleton className="h-full rounded-xl bg-muted/20 editorial-card" />}>
                           {useMSCNowcast ? (
-                            <MSCRainfallMap userLocation={{ latitude: selectedCity.latitude, longitude: selectedCity.longitude }} />
+                            <MSCRainfallMap mount={mapArmed} userLocation={{ latitude: selectedCity.latitude, longitude: selectedCity.longitude }} />
                           ) : (
-                            <RainfallMap userLocation={{ latitude: selectedCity.latitude, longitude: selectedCity.longitude }} />
+                            <RainfallMap mount={mapArmed} userLocation={{ latitude: selectedCity.latitude, longitude: selectedCity.longitude }} />
                           )}
                         </Suspense>
                       )}
@@ -567,7 +640,7 @@ const Index = () => {
                   <div className="space-y-6">
                     <CurrentWeather
                       weather={weather.current ?? PLACEHOLDER_CURRENT}
-                      hourlyForecast={weather.hourly || []}
+                      hourlyForecast={weather.hourly ?? EMPTY_HOURLY}
                       dailyForecast={weather?.daily?.[0]}
                       sunrise={todaySun.sunrise}
                       sunset={todaySun.sunset}
@@ -595,7 +668,7 @@ const Index = () => {
                   {/* Secondary Row: Split Forecasts */}
                   <div ref={dailySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 items-stretch">
                     <Suspense fallback={<Skeleton className="h-[300px] rounded-xl bg-muted/20" />}>
-                      <HourlyForecast forecast={weather.hourly || []} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
+                      <HourlyForecast forecast={weather.hourly ?? EMPTY_HOURLY} sunTimes={sunTimesPair} timezone={weather.timezone} cityName={shareCityLabel} shareUrl={shareUrl} />
                     </Suspense>
 
                     <Suspense fallback={<Skeleton className="h-[300px] rounded-xl bg-muted/20" />}>

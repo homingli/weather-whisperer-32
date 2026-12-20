@@ -1,24 +1,69 @@
-// Tests for the rain map's freshness gate in the queryFn: the HEAD probe
-// carries a one-off param (no HTTP cache can answer it with a stale
-// Last-Modified), a probe-confirmed change or probe failure busts browser +
-// edge caches on the download GET, a probe-confirmed unchanged file skips
-// the download entirely (HML-43), and an ambient cold start (no previous
-// data) uses the plain URL so the CDN's HKO shielding stays intact.
+// Two suites share this file:
+//
+// 1. "cached rows" — the localStorage snapshot must count as fresh by its
+//    cache write time, not by mount time: the inner can mount long after
+//    the shell read the cache (mount gate), and a start-up snapshot must
+//    not pose as freshly written.
+//
+// 2. "freshness gate" — the queryFn's HEAD probe carries a one-off param
+//    (no HTTP cache can answer it with a stale Last-Modified), a
+//    probe-confirmed change or probe failure busts browser + edge caches
+//    on the download GET, a probe-confirmed unchanged file skips the
+//    download entirely (HML-43), and an ambient cold start (no previous
+//    data) uses the plain URL so the CDN's HKO shielding stays intact.
 //
 // MapLibreMap is stubbed (jsdom has no WebGL canvas); the assertions are on
-// the fetch calls the queryFn makes, not on painted tiles.
+// the fetch calls the queryFn makes, not on painted tiles. The stub exposes
+// the rainfall FeatureCollection length it was handed so the "arrival →
+// display" suite can verify the grid actually reaches the map layer.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LanguageProvider } from '@/contexts/LanguageProvider';
 import { ThemeProvider } from '@/contexts/ThemeProvider';
+import { UnitsProvider } from '@/contexts/UnitsProvider';
+import { act, render } from '@testing-library/react';
 import RainfallMapInner from './RainfallMapInner';
+import { TIMING } from '@/lib/constants';
+import type { NowcastCacheRead } from '@/lib/nowcastCache';
 import { parseRainfallCSVText, buildRainGrid, type RainGrid } from '@/lib/rainfallGrid';
 
 vi.mock('./MapLibreMap', () => ({
-  MapLibreMap: () => <div data-testid="maplibre-stub" />,
+  MapLibreMap: ({ rainfall }: { rainfall?: { features?: unknown[] } }) => (
+    <div
+      data-testid="maplibre-stub"
+      data-rainfall-count={rainfall?.features?.length ?? -1}
+    />
+  ),
 }));
+
+// --- cached-rows fixtures -------------------------------------------------
+
+function renderInner(cachedAt: number) {
+  const cached: NowcastCacheRead = {
+    cachedAt,
+    rows: [{ endTime: '2026-12-13 08:00', lat: 22.3, lon: 114.17, value: 1.5 }],
+    updateTime: '2026-12-13 08:00',
+    // No Last-Modified: the queryFn skips its HEAD probe and goes to the GET,
+    // so one fetch call is the whole "stale on mount" signal.
+    lastModified: 0,
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ThemeProvider>
+        <LanguageProvider>
+          <UnitsProvider>
+            <RainfallMapInner initialNowcast={cached} />
+          </UnitsProvider>
+        </LanguageProvider>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+// --- freshness-gate fixtures ----------------------------------------------
 
 const HEADER = 'UpdateTime,EndTime,Latitude,Longitude,Value_mm';
 
@@ -37,6 +82,24 @@ function gridFrom(csv: string): RainGrid {
   return grid;
 }
 
+// Valid stamp, zero rain everywhere: the shape HKO publishes on a dry day.
+const DRY_CSV = [
+  HEADER,
+  '202609171730,202609171800,22.300,114.200,0.00',
+  '202609171730,202609171800,22.318,114.220,0.00',
+].join('\n');
+
+// Rain, but every cell under the 0.2 mm trace floor (rainfallBands
+// MIN_OVERLAY_MM): the grid builds, the map layer receives nothing.
+const TRACE_CSV = [
+  HEADER,
+  '202609171730,202609171800,22.300,114.200,0.10',
+  '202609171730,202609171800,22.318,114.220,0.15',
+].join('\n');
+
+// Garbage body (captive portal, truncated file): no valid update time.
+const MALFORMED_CSV = '<html>captive portal</html>';
+
 // HKO Last-Modified headers; the gate compares parsed timestamps.
 const LM_OLD_HEADER = 'Wed, 16 Sep 2026 08:00:00 GMT';
 const LM_OLD = Date.parse(LM_OLD_HEADER);
@@ -51,6 +114,34 @@ function seedPrev(queryClient: QueryClient) {
     { updatedAt: Date.now() - 16 * 60 * 1000 },
   );
 }
+
+// --- suites ----------------------------------------------------------------
+
+describe('RainfallMapInner cached rows', () => {
+  it('treats rows written inside the TTL as fresh: no fetch on mount', async () => {
+    const fetchSpy = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    renderInner(Date.now() - 1000);
+    await settle();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('refetches on mount when the rows are older than the TTL', async () => {
+    // The inner can mount long after the shell read the cache (mount gate):
+    // the rows must count as stale, not as freshly written at mount time.
+    const fetchSpy = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    renderInner(Date.now() - TIMING.NOWCAST_CACHE_TTL_MS - 1000);
+    await settle();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+});
 
 describe('RainfallMapInner freshness gate', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -181,5 +272,115 @@ describe('RainfallMapInner freshness gate', () => {
     expect(firstInit?.method).toBeUndefined(); // default GET
     expect(String(firstUrl)).not.toContain('probe=');
     expect(String(firstUrl)).not.toContain('bust=');
+  });
+});
+
+// The wiring suite: a fetched payload must actually reach the map layer.
+// Each stage is unit-tested elsewhere (rainfallGrid, rainfallGeoJson), but
+// nothing else pins the chain fetch → parse → grid → GeoJSON → MapLibreMap
+// prop — the exact seam a refactor could silently break. Asserts on the
+// rain-grid test affordance and the MapLibreMap stub's rainfall count.
+describe('RainfallMapInner arrival → display', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const realFetch = globalThis.fetch;
+
+  function serve(body: string) {
+    fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        throw new Error('HEAD not expected in these tests (no previous data)');
+      }
+      return new Response(body, {
+        status: 200,
+        headers: { 'Last-Modified': LM_NEW_HEADER, 'Content-Type': 'text/csv' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    globalThis.fetch = realFetch;
+  });
+
+  function renderMap(queryClient: QueryClient) {
+    return render(
+      <ThemeProvider>
+        <LanguageProvider>
+          <QueryClientProvider client={queryClient}>
+            <RainfallMapInner initialNowcast={null} />
+          </QueryClientProvider>
+        </LanguageProvider>
+      </ThemeProvider>,
+    );
+  }
+
+  it('wet payload → grid shape + drawable cells reach the map layer, no chip', async () => {
+    serve(wetCsv('202609171730'));
+    const { getByTestId, queryByTestId, queryByText } = renderMap(new QueryClient());
+
+    // Grid shape flowing into the canvas layer (hidden test affordance).
+    await vi.waitFor(() => {
+      expect(getByTestId('rain-grid')).toHaveAttribute('data-rows', '2');
+    });
+    expect(getByTestId('rain-grid')).toHaveAttribute('data-cols', '2');
+    expect(getByTestId('rain-grid')).toHaveAttribute('data-step-count', '1');
+    // Both wet cells clear the 0.2 mm floor → both reach the map layer.
+    expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
+    // Raining → the no-rain chip must not appear.
+    expect(queryByTestId('no-rain-chip')).not.toBeInTheDocument();
+    // Success is not an error: no failure overlay.
+    expect(queryByText('Failed to load data')).not.toBeInTheDocument();
+  });
+
+  it('dry payload (all zero) → resolves as data, no-rain chip, no error overlay', async () => {
+    serve(DRY_CSV);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { getByTestId, queryByTestId, queryByText } = renderMap(queryClient);
+
+    await vi.waitFor(() => {
+      // The query settles with a null grid instead of erroring.
+      const data = queryClient.getQueryData(['hkoGriddedRainfallNowcast']) as
+        { grid: unknown; updateTime: string } | undefined;
+      expect(data?.grid).toBeNull();
+      expect(data?.updateTime).toBe('2026-09-17 17:30');
+    });
+    // Dry: no grid → no test affordance, no features into the map layer.
+    expect(queryByTestId('rain-grid')).not.toBeInTheDocument();
+    expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '-1');
+    // The whole point: "no rain" reads as an answer, not as a failure.
+    expect(getByTestId('no-rain-chip')).toHaveTextContent('No rain detected right now');
+    expect(queryByText('Failed to load data')).not.toBeInTheDocument();
+  });
+
+  it('trace-only payload (< 0.2 mm everywhere) → grid exists, empty layer, trace chip', async () => {
+    serve(TRACE_CSV);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { getByTestId, queryByText } = renderMap(queryClient);
+
+    await vi.waitFor(() => {
+      // Cells exist (0.10 / 0.15 > 0) so the grid and timeline build…
+      expect(getByTestId('rain-grid')).toHaveAttribute('data-step-count', '1');
+    });
+    // …but every cell sits under the trace floor, so the FeatureCollection
+    // handed to the map layer is empty and the chip explains the blank map.
+    expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '0');
+    expect(getByTestId('no-rain-chip')).toHaveTextContent(
+      'Only trace rain (< 0.2 mm) — too light to show',
+    );
+    expect(queryByText('Failed to load data')).not.toBeInTheDocument();
+  });
+
+  it('malformed payload (no update time) → error overlay, not a no-rain chip', async () => {
+    serve(MALFORMED_CSV);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { findByText, queryByTestId } = renderMap(queryClient);
+
+    // Garbage is still a failure: the overlay is the honest state here.
+    // The component's own retry: 1 overrides the client default, so the
+    // overlay lands only after the 1s retry delay — wait past it.
+    expect(await findByText('Failed to load data', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(queryByTestId('no-rain-chip')).not.toBeInTheDocument();
+    expect(queryByTestId('rain-grid')).not.toBeInTheDocument();
+    expect(queryClient.getQueryData(['hkoGriddedRainfallNowcast'])).toBeUndefined();
   });
 });

@@ -1,6 +1,7 @@
-import { lazy, Suspense, useState, useEffect, useMemo } from 'react';
+import { lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react';
 import { CloudRain, RefreshCw } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useMapMountGate } from '@/hooks/useMapMountGate';
 import { readNowcastCache } from '@/lib/nowcastCache';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import type { UserLocation } from './NowcastMapShared';
@@ -22,7 +23,10 @@ const LoadingShell = () => {
   );
 };
 
-export const RainfallMap = ({ userLocation }: { userLocation?: UserLocation }) => {
+/** `mount` (default true) is Index's mobile-deck gate: while false the card,
+ *  header and "Load Map" prompt render as usual and only RainfallMapInner
+ *  waits. See useMapMountGate for the desktop viewport gate. */
+export const RainfallMap = ({ userLocation, mount = true }: { userLocation?: UserLocation; mount?: boolean }) => {
   // Sync cache read at mount: when the 15-min localStorage cache is fresh we
   // skip the "Load Map" prompt entirely and hand the cached sparse rows
   // straight to RainfallMapInner so the first render shows the parsed grid
@@ -43,6 +47,18 @@ export const RainfallMap = ({ userLocation }: { userLocation?: UserLocation }) =
     }
   }, [initialNowcast]);
 
+  // Read `isLoaded` as "the user wants the map" and `ready` as "its slot is
+  // worth a WebGL context now": the chunk warm-up above still runs on a
+  // fresh cache, so the gate opens onto a loaded chunk.
+  const areaRef = useRef<HTMLDivElement>(null);
+  const gate = useMapMountGate(mount, areaRef);
+  // A "Load Map" tap is an explicit request and must never be answered with
+  // the empty placeholder. Keyboard and screen-reader navigation can activate
+  // the button on the off-screen slide before any deck transition opened the
+  // gate.
+  const [requested, setRequested] = useState(false);
+  const ready = gate || requested;
+
   return (
     <div className="editorial-card overflow-hidden">
       <div className="px-6 py-4 border-b border-border/50 flex items-baseline justify-between gap-4">
@@ -51,6 +67,7 @@ export const RainfallMap = ({ userLocation }: { userLocation?: UserLocation }) =
       </div>
 
       <div
+        ref={areaRef}
         className={`rainfall-map-area relative h-[min(70vh,800px)] min-h-[400px] w-full bg-muted/20${isLoaded ? ' no-swipe' : ''}`}
       >
         {!isLoaded ? (
@@ -62,12 +79,17 @@ export const RainfallMap = ({ userLocation }: { userLocation?: UserLocation }) =
             </p>
             <button
               type="button"
-              onClick={() => setIsLoaded(true)}
+              onClick={() => {
+                setIsLoaded(true);
+                setRequested(true);
+              }}
               className="px-6 py-2.5 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors shadow-xs font-medium pointer-events-auto"
             >
               {t('nowcast.load')}
             </button>
           </div>
+        ) : !ready ? (
+          <div className="absolute inset-0 bg-muted/20" aria-hidden="true" />
         ) : (
           <ChunkErrorBoundary logLabel="RainfallMap chunk load failed">
             <Suspense fallback={<LoadingShell />}>
