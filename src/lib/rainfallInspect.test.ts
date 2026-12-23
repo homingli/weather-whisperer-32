@@ -65,8 +65,9 @@ describe('inspectRainCell', () => {
     const verdict = inspectRainCell(kowloonGrid, 22.3, 114.2, 0, 'en', NOW)?.verdict;
     expect(verdict?.status).toBe('raining-now');
     expect(verdict?.startsInMinutes).toBeUndefined();
-    // Last step ends 16:30; now is 15:20 → 70 min → 2 whole hours.
-    expect(verdict?.horizonHours).toBe(2);
+    // Last step ends 16:30; now is 15:20 → 70 min → floored to 1 whole
+    // hour, so the "next {n} h" claim never outruns the data.
+    expect(verdict?.horizonHours).toBe(1);
   });
 
   it('future wet window → rain-expected with minutes until start', () => {
@@ -80,7 +81,7 @@ describe('inspectRainCell', () => {
     // (22.318, 114.200) sits inside the 2×2 domain but has no wet row.
     const verdict = inspectRainCell(kowloonGrid, 22.318, 114.2, 1, 'en', NOW)?.verdict;
     expect(verdict?.status).toBe('no-rain');
-    expect(verdict?.horizonHours).toBe(2);
+    expect(verdict?.horizonHours).toBe(1);
   });
 
   it('rate follows the active step while the verdict stays anchored to now', () => {

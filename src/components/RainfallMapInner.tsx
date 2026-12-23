@@ -996,7 +996,7 @@ function RainInspectCallout({ point, grid, activeStepIndex, onClose }: {
         onClick={onClose}
         aria-label={t('nowcast.inspectClose')}
         title={t('nowcast.inspectClose')}
-        className="ml-0.5 inline-flex shrink-0 items-center justify-center min-h-8 min-w-8 p-1 -m-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="ml-0.5 inline-flex shrink-0 items-center justify-center min-h-11 min-w-11 p-1 -m-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
         <X className="w-3.5 h-3.5" aria-hidden="true" />
       </button>

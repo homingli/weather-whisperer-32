@@ -44,7 +44,9 @@ export interface RainCellInspection {
     /** Minutes from now until rain starts ('rain-expected' only). */
     startsInMinutes?: number;
     /** Grid-covered forward horizon in whole hours (≥ 1), for the
-     *  "no rain in the next {n} h" phrasing. */
+     *  "no rain in the next {n} h" phrasing. Floored, not ceiled, so the
+     *  claim never outruns the data: a grid covering 100 min says "next
+     *  1 h", not a rounded-up 2. */
     horizonHours: number;
   } | null;
 }
@@ -89,7 +91,7 @@ export function inspectRainCell(
       ? {
           status: forecast.status,
           startsInMinutes: forecast.startsInMinutes,
-          horizonHours: Math.max(1, Math.ceil(forecast.horizonMinutes / 60)),
+          horizonHours: Math.max(1, Math.floor(forecast.horizonMinutes / 60)),
         }
       : null,
   };
