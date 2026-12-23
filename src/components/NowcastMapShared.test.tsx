@@ -62,9 +62,15 @@ describe('MapLegend', () => {
     );
   });
 
-  it('keeps both toggle states at the repo 44px mobile tap target', () => {
+  it('keeps both toggle states at the repo 44px mobile tap target', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     renderWithLanguage(<MapLegend title="Rainfall (mm)" bands={BANDS} />);
     expect(screen.getByRole('button', { name: /show legend/i })).toHaveClass('min-h-11');
+
+    // The expanded card's title row is the collapse control — also tapped
+    // on mobile, so it carries the same 44px floor.
+    await user.click(screen.getByRole('button', { name: /show legend/i }));
+    expect(screen.getByRole('button', { name: /hide legend/i })).toHaveClass('min-h-11');
   });
 });
 

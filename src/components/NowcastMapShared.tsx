@@ -279,7 +279,7 @@ export function MapLegend({ title, bands }: { title: string; bands: readonly { c
         onClick={() => setExpanded(false)}
         aria-expanded={true}
         aria-label={formatString(t('nowcast.legendHide'), title)}
-        className="mb-2 flex min-h-9 w-full items-center justify-between gap-6 rounded hover:bg-muted/50 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="mb-2 flex min-h-11 w-full items-center justify-between gap-6 rounded hover:bg-muted/50 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
         <span className="font-semibold">{title}</span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
