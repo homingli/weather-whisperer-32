@@ -597,7 +597,11 @@ const Index = () => {
                           {useMSCNowcast ? (
                             <MSCRainfallMap mount={mapArmed} userLocation={{ latitude: selectedCity.latitude, longitude: selectedCity.longitude }} />
                           ) : (
-                            <RainfallMap mount={mapArmed} userLocation={{ latitude: selectedCity.latitude, longitude: selectedCity.longitude }} />
+                            // cropFirst: the slide opens on the KB-sized district
+                            // crop the rain-start banner already loaded; the
+                            // ~sparse full domain stays behind the "Whole region"
+                            // chip (see RainfallMapInner).
+                            <RainfallMap mount={mapArmed} cropFirst userLocation={{ latitude: selectedCity.latitude, longitude: selectedCity.longitude }} />
                           )}
                         </Suspense>
                       )}
