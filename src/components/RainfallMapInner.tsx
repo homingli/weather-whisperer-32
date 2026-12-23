@@ -294,7 +294,8 @@ export default function RainfallMapInner({
    *  region" chip) or the crop is unavailable. The full payload is sparse
    *  rain rows, so it is largest exactly during rain events — the moment a
    *  3–10 s download is most likely to lose the user. Desktop keeps the
-   *  full-domain-first behavior. */
+   *  full-domain-first behavior. Requires `userLocation`: without coords
+   *  there is no crop to fetch and no box to frame. */
   cropFirst?: boolean;
 }) {
   const viewportInit = useRef(false);
@@ -502,8 +503,13 @@ export default function RainfallMapInner({
   const updateTime = activeResult?.updateTime || '';
   const dataBounds = grid ? gridBounds(grid) : null;
   // A dry district crop builds no grid: frame the crop box itself so the
-  // (empty) view stays on the neighborhood the "no rain" verdict covers.
-  const activeBounds = dataBounds ?? (cropFirst && userLocation ? cropBoxBounds(userLocation) : null);
+  // (empty) view stays on the neighborhood the "no rain" verdict covers —
+  // but only while the crop IS the on-screen source. A dry WHOLE-region
+  // payload must frame the PRD (the data the user asked for), not snap back
+  // to the district box.
+  const activeBounds = dataBounds
+    ?? (cropFirst && onScreenIsCrop && userLocation ? cropBoxBounds(userLocation) : null)
+    ?? (cropFirst ? PRD_BOUNDS : null);
   const rainfallGeoJson = useMemo(
     () => grid ? rainfallGridToGeoJson(grid, activeStepIndex) : undefined,
     [grid, activeStepIndex],
@@ -523,8 +529,9 @@ export default function RainfallMapInner({
   // Overlay vs pill split, per active source: an error with nothing on
   // screen blocks (overlay); an error with data on screen degrades to the
   // pill so the map stays interactive.
-  const blockingError = !activeResult && (onScreenIsCrop ? !!cropQuery.error : !!fullError);
-  const staleError = !!activeResult && (onScreenIsCrop ? !!cropQuery.error : !!fullError);
+  const activeSourceError = onScreenIsCrop ? !!cropQuery.error : !!fullError;
+  const blockingError = !activeResult && activeSourceError;
+  const staleError = !!activeResult && activeSourceError;
   const activeIsFetching = onScreenIsCrop ? cropQuery.isFetching : fullIsFetching;
   // Retry for the overlay/pill: follows the on-screen source — but when the
   // crop was auto-upgraded to the whole-region fetch and BOTH failed (nothing
@@ -681,8 +688,11 @@ export default function RainfallMapInner({
       {/* flex-1 = fills the remaining height after step controls; the parent
           uses absolute inset-0 to anchor to the outer rain-map-area in
           RainfallMap.tsx, which has explicit height (h-[min(70vh,800px)]
-          min-h-[400px]). no-swipe yields touch events to MapLibre. */}
-      <div className="rainfall-map-area no-swipe relative flex-1 min-h-0 w-full bg-muted/20">
+          min-h-[400px]). no-swipe yields touch events to MapLibre — but only
+          once there is a map to touch: during a blocking load the area stays
+          deck-swipeable, so a slow crop-fallback download can't trap the
+          user on this slide. */}
+      <div className={`rainfall-map-area relative flex-1 min-h-0 w-full bg-muted/20${blockingLoad ? '' : ' no-swipe'}`}>
         <MapTopRightControls
           time={updateTime ? formatString(t('nowcast.updated'), updateTime) : undefined}
           basemapIsDark={basemapIsDark}

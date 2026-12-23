@@ -79,7 +79,7 @@ export const RainfallMap = ({ userLocation, mount = true, cropFirst = false }: {
 
       <div
         ref={areaRef}
-        className={`rainfall-map-area relative h-[min(70vh,800px)] min-h-[400px] w-full bg-muted/20${isLoaded || cropFirst ? ' no-swipe' : ''}`}
+        className={`rainfall-map-area relative h-[min(70vh,800px)] min-h-[400px] w-full bg-muted/20${isLoaded ? ' no-swipe' : ''}`}
       >
         {promptGated ? (
           <div className="absolute inset-0 z-1000 flex flex-col items-center justify-center bg-background/85 pointer-events-none">

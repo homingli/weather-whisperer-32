@@ -192,9 +192,12 @@ describe('RainfallMap crop-first slide', () => {
     expect(screen.queryByRole('button', { name: /load map/i })).not.toBeInTheDocument();
   });
 
-  it('marks the map area no-swipe immediately (no prompt phase)', async () => {
-    // While the prompt shows, swiping from it must drive the deck; once the
-    // map is live, touch belongs to MapLibre. Crop-first starts live.
+  it('keeps the shell map area swipeable (no-swipe arrives with the live map)', async () => {
+    // The prompt phase was swipeable so a slow load never trapped the user on
+    // the slide; crop-first has no prompt phase, and the shell must not
+    // re-introduce the trap: its `no-swipe` is prompt-era only, and the live
+    // inner carries the class itself. The inner is mocked here, so absence
+    // at shell level is the whole assertion.
     const { container } = render(
       <LanguageProvider>
         <RainfallMap mount={true} cropFirst />
@@ -202,6 +205,6 @@ describe('RainfallMap crop-first slide', () => {
     );
     await settle();
 
-    expect(container.querySelector('.rainfall-map-area.no-swipe')).toBeInTheDocument();
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).not.toBeInTheDocument();
   });
 });

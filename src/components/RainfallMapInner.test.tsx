@@ -598,4 +598,30 @@ describe('RainfallMapInner crop-first slide', () => {
       expect(String(call[0])).not.toContain('lat=');
     }
   });
+
+  it('map area stays deck-swipeable during the blocking load, then owns touch once live', async () => {
+    let resolveCrop: ((r: Response) => void) | undefined;
+    fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('mode=full')) {
+        return new Response(FULL_CSV, { status: 200, headers: { 'Content-Type': 'text/csv' } });
+      }
+      return new Promise<Response>((resolve) => {
+        resolveCrop = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container, getByTestId } = renderCropFirst(new QueryClient());
+
+    // Pending crop = blocking load: the area must NOT carry no-swipe, or a
+    // slow crop-fallback download would trap the user on the slide.
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).not.toBeInTheDocument();
+
+    resolveCrop?.(new Response(wetCsv('202609171730'), { status: 200, headers: { 'Content-Type': 'text/csv' } }));
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
+    });
+    // Live map owns touch again: pan yields to MapLibre, not the deck.
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).toBeInTheDocument();
+  });
 });
