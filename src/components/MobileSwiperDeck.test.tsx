@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createRef } from 'react';
 import { render, waitFor, act } from '@testing-library/react';
-import { MobileSwiperDeck } from './MobileSwiperDeck';
+import { MobileSwiperDeck, SWIPER_NO_SWIPE_SELECTOR } from './MobileSwiperDeck';
 
 import type { RefObject } from 'react';
 import type { MobileSwiperDeckHandle } from './MobileSwiperDeck';
@@ -143,5 +143,20 @@ describe('MobileSwiperDeck', () => {
     expect(bullets[0]).not.toHaveClass('swiper-bullet-after-gap');
     // …and the container holds bullets ONLY (children count === bullet count).
     expect(row.children).toHaveLength(bullets.length);
+  });
+
+  it('keeps the map-area no-swipe class inside the noSwipingSelector', () => {
+    // Swiper's core reads `noSwipingSelector ? selector : '.noSwipingClass'` —
+    // setting a selector REPLACES the class match. The rainfall map area is
+    // marked ONLY via the `no-swipe` class (RainfallMap.tsx /
+    // RainfallMapInner.tsx), so dropping it from the selector would silently
+    // hand one-finger map pans back to the deck.
+    expect(SWIPER_NO_SWIPE_SELECTOR).toContain('.no-swipe');
+    // Controls whose own horizontal gesture must win: the timeline range
+    // slider (input), every button (tap-meant drags), and the marked
+    // step-label scroll row ([data-swiper-no-swipe], see NowcastMapShared).
+    for (const part of ['input', 'button', '[data-swiper-no-swipe]']) {
+      expect(SWIPER_NO_SWIPE_SELECTOR).toContain(part);
+    }
   });
 });

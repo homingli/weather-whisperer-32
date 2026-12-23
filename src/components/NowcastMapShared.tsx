@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertCircle, RefreshCw, Play, Pause, Layers } from 'lucide-react';
+import { AlertCircle, RefreshCw, Play, Pause, Layers, ChevronUp, ChevronDown } from 'lucide-react';
 import { useLanguage, formatString } from '@/contexts/LanguageContext';
 
 /**
@@ -73,8 +74,13 @@ export function NowcastTimelineBar({
             so the row scrolls horizontally (hidden scrollbar) instead of
             clipping against the card's overflow-x:hidden. w-max keeps the
             flex content sized to the buttons; min-w-full + justify-between
-            spread a small step count across the full width. */}
-        <div className="overflow-x-auto text-xs font-semibold text-muted-foreground -mx-1 px-1 scrollbar-none [&::-webkit-scrollbar]:hidden">
+            spread a small step count across the full width. data-swiper-no-swipe
+            marks the row for MobileSwiperDeck's noSwipingSelector — its
+            horizontal scroll must not be hijacked into a deck swipe. */}
+        <div
+          data-swiper-no-swipe
+          className="overflow-x-auto text-xs font-semibold text-muted-foreground -mx-1 px-1 scrollbar-none [&::-webkit-scrollbar]:hidden"
+        >
           <div className="flex w-max min-w-full items-center justify-between gap-x-1">
           {stepTimes.map((time, index) => (
             <button
@@ -226,14 +232,58 @@ export function StaleErrorPill({
 }
 
 /**
- * Compact legend card pinned bottom-right. Bands arrive pre-localized as
- * {color, label} — each map maps its own band table (HKO mm bands vs MSC's
- * i18n intensity keys).
+ * Legend pinned bottom-right at the same anchor the old always-expanded card
+ * used, in two states:
+ *
+ * Collapsed (default): one horizontal band strip — the gradient IS the
+ * preview, so the labeled card only takes map space when asked for. On a
+ * 375 px phone the old 6-7 row card covered ~40% of the map width; the pill
+ * leaves the viewport to the rain cells, which is the pane's whole point.
+ * 44px tap target per the repo's WCAG convention.
+ *
+ * Expanded: the previous labeled card, with the title row as the collapse
+ * control (anchored bottom, so it grows upward into the map).
+ *
+ * Bands arrive pre-localized as {color, label} — each map maps its own band
+ * table (HKO mm bands vs MSC's i18n intensity keys).
  */
 export function MapLegend({ title, bands }: { title: string; bands: readonly { color: string; label: string }[] }) {
+  const { t } = useLanguage();
+  const [expanded, setExpanded] = useState(false);
+
+  if (!expanded) {
+    return (
+      <button
+        type="button"
+        onClick={() => setExpanded(true)}
+        aria-expanded={false}
+        aria-label={formatString(t('nowcast.legendShow'), title)}
+        className="absolute bottom-4 right-4 z-400 inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-background/90 px-2.5 shadow-xs backdrop-blur-xs transition-colors hover:bg-muted/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        {/* The band strip itself: one segment per band, equal flex widths —
+            a color ramp, not a data readout, so labels live in the expand. */}
+        <span className="flex h-2.5 w-24 overflow-hidden rounded-sm" aria-hidden="true">
+          {bands.map(({ color }) => (
+            <span key={color} className="flex-1" style={{ backgroundColor: color }} />
+          ))}
+        </span>
+        <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </button>
+    );
+  }
+
   return (
-    <div className="absolute bottom-4 right-4 z-400 bg-background/90 backdrop-blur-xs p-3 rounded-lg border border-border shadow-lg text-xs">
-      <div className="font-semibold mb-2">{title}</div>
+    <div className="absolute bottom-4 right-4 z-400 rounded-lg border border-border bg-background/90 p-3 shadow-lg backdrop-blur-xs text-xs">
+      <button
+        type="button"
+        onClick={() => setExpanded(false)}
+        aria-expanded={true}
+        aria-label={formatString(t('nowcast.legendHide'), title)}
+        className="mb-2 flex min-h-9 w-full items-center justify-between gap-6 rounded hover:bg-muted/50 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        <span className="font-semibold">{title}</span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </button>
       <div className="flex flex-col gap-1.5">
         {bands.map(({ color, label }) => (
           <div key={color} className="flex items-center gap-2">

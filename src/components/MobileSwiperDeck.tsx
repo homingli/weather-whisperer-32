@@ -8,6 +8,21 @@ export interface MobileSwiperDeckHandle {
   slideTo(index: number, speed?: number): void;
 }
 
+/**
+ * Touches starting on these targets never swipe the deck: native controls
+ * whose own horizontal gesture must win (the timeline's range slider, the
+ * horizontally-scrolling step-label row) and every button, where a
+ * drag-that-meant-a-tap would otherwise fire the swipe at 30+ px. Swiper
+ * matches with `closest()`, so descendants of the marked container (the
+ * step-label buttons and the gaps between them) are covered too.
+ * `.no-swipe` MUST stay in this selector: setting noSwipingSelector
+ * REPLACES the noSwipingClass match entirely (swiper's core reads
+ * `selector ? selector : '.noSwipingClass'`), so the rainfall map area —
+ * which only carries the `no-swipe` class — would silently lose its
+ * one-finger pan to the deck if it were dropped.
+ */
+export const SWIPER_NO_SWIPE_SELECTOR = '.no-swipe, input, button, [data-swiper-no-swipe]';
+
 interface MobileSwiperDeckProps {
   children: ReactNode;
   /**
@@ -105,6 +120,7 @@ export const MobileSwiperDeck = forwardRef<MobileSwiperDeckHandle, MobileSwiperD
         className="swiper-mobile-deck"
         threshold={30}
         noSwipingClass="no-swipe"
+        noSwipingSelector={SWIPER_NO_SWIPE_SELECTOR}
       >
         {slides.map((slide, index) => (
           <SwiperSlide key={index}>{slide}</SwiperSlide>
