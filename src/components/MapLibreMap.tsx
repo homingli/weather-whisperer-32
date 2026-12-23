@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import * as maplibregl from 'maplibre-gl';
-import type { ErrorEvent as MapLibreErrorEvent, Map } from 'maplibre-gl';
+import type { ErrorEvent as MapLibreErrorEvent, Map, MapMouseEvent } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
@@ -79,12 +79,16 @@ export interface MapLibreMapProps {
   rainfall?: RainfallFeatureCollection;
   wms?: { url: string; layer: string; style: string; time: string; opacity: number; nonce: number };
   onMap?: (map: Map | null) => void;
+  /** Map tap/click (no drag): delivers [lng, lat] of the tapped point.
+   *  MapLibre's 'click' only fires when the pointer didn't move enough to
+   *  count as a pan, so scrubbing the view never spams it. */
+  onMapClick?: (lng: number, lat: number) => void;
   onOverlayLoading?: () => void;
   onOverlayLoaded?: () => void;
   onOverlayError?: () => void;
 }
 
-export function MapLibreMap({ center, zoom, minZoom, maxZoom, dark, ariaLabel, interactive = true, marker, rainfall, wms, onMap, onOverlayLoading, onOverlayLoaded, onOverlayError }: MapLibreMapProps) {
+export function MapLibreMap({ center, zoom, minZoom, maxZoom, dark, ariaLabel, interactive = true, marker, rainfall, wms, onMap, onMapClick, onOverlayLoading, onOverlayLoaded, onOverlayError }: MapLibreMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
@@ -163,6 +167,23 @@ export function MapLibreMap({ center, zoom, minZoom, maxZoom, dark, ariaLabel, i
     markerRef.current?.remove();
     markerRef.current = new maplibregl.Marker({ color: '#2563eb' }).setLngLat(marker).addTo(map);
   }, [marker]);
+
+  // Click handler lives in a ref so a changing callback identity doesn't
+  // detach/reattach the listener on every parent render; the effect keyed
+  // on `dark` re-attaches it to the map instance the theme rebuild made.
+  const onMapClickRef = useRef(onMapClick);
+  useEffect(() => {
+    onMapClickRef.current = onMapClick;
+  });
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !onMapClick) return;
+    const handler = (event: MapMouseEvent) => onMapClickRef.current?.(event.lngLat.lng, event.lngLat.lat);
+    map.on('click', handler);
+    return () => {
+      map.off('click', handler);
+    };
+  }, [onMapClick, dark]);
 
   useEffect(() => {
     const map = mapRef.current;

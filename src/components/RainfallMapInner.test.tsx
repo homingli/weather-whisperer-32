@@ -15,7 +15,10 @@
 // MapLibreMap is stubbed (jsdom has no WebGL canvas); the assertions are on
 // the fetch calls the queryFn makes, not on painted tiles. The stub exposes
 // the rainfall FeatureCollection length it was handed so the "arrival →
-// display" suite can verify the grid actually reaches the map layer.
+// display" suite can verify the grid actually reaches the map layer, plus a
+// click affordance for the tap-to-inspect suite: clicking the stub taps the
+// (22.300, 114.200) cell of the wet fixtures, the inner button taps far
+// outside any fixture grid's domain.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -29,11 +32,27 @@ import { readNowcastCache, type NowcastCacheRead } from '@/lib/nowcastCache';
 import { parseRainfallCSVText, buildRainGrid, type RainGrid } from '@/lib/rainfallGrid';
 
 vi.mock('./MapLibreMap', () => ({
-  MapLibreMap: ({ rainfall }: { rainfall?: { features?: unknown[] } }) => (
+  MapLibreMap: ({
+    rainfall,
+    onMapClick,
+  }: {
+    rainfall?: { features?: unknown[] };
+    onMapClick?: (lng: number, lat: number) => void;
+  }) => (
     <div
       data-testid="maplibre-stub"
       data-rainfall-count={rainfall?.features?.length ?? -1}
-    />
+      onClick={() => onMapClick?.(114.2, 22.3)}
+    >
+      <button
+        type="button"
+        data-testid="map-tap-far"
+        onClick={(e) => {
+          e.stopPropagation();
+          onMapClick?.(113.5, 22.9);
+        }}
+      />
+    </div>
   ),
 }));
 
@@ -630,5 +649,198 @@ describe('RainfallMapInner crop-first slide', () => {
     });
     // Live map owns touch again: pan yields to MapLibre, not the deck.
     expect(container.querySelector('.rainfall-map-area.no-swipe')).toBeInTheDocument();
+  });
+});
+
+// ── Tap-to-inspect readout ──────────────────────────────────────────────────
+//
+// Tapping the map opens the readout chip for the tapped cell (district ·
+// rate · verdict); the first grid arrival auto-inspects the user's own cell
+// so the pane opens with a verdict, not a territory-wide blob. Fixtures
+// stamp their steps relative to Date.now() (HKT-formatted — the one zone
+// hkoStepEndToEpoch reads) so the verdicts never rot as the wall clock
+// advances: step 1 ends 10 min out (window straddles now → raining-now),
+// step 2 ends 40 min out (→ rain-expected).
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** "YYYYMMDDHHmm" in HK local time (+08:00, no DST) for hkoStepEndToEpoch. */
+function hkoStamp(ms: number): string {
+  const t = new Date(ms + 8 * 60 * 60 * 1000);
+  return (
+    `${t.getUTCFullYear()}${pad2(t.getUTCMonth() + 1)}${pad2(t.getUTCDate())}` +
+    `${pad2(t.getUTCHours())}${pad2(t.getUTCMinutes())}`
+  );
+}
+
+function tapFixtureCsv(): string {
+  const update = hkoStamp(Date.now());
+  return [
+    HEADER,
+    `${update},${hkoStamp(Date.now() + 10 * 60_000)},22.300,114.200,1.50`,
+    `${update},${hkoStamp(Date.now() + 40 * 60_000)},22.318,114.220,2.00`,
+  ].join('\n');
+}
+
+// A Last-Modified different from the GET body's — the refresh test needs the
+// probe to see a CHANGED file so the query re-downloads and rebuilds the grid.
+const LM_REFRESH_HEADER = 'Fri, 18 Sep 2026 08:00:00 GMT';
+
+describe('RainfallMapInner tap-to-inspect', () => {
+  const realFetch = globalThis.fetch;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    globalThis.fetch = realFetch;
+    window.localStorage.clear();
+  });
+
+  function renderMap(
+    queryClient: QueryClient,
+    userLocation?: { latitude: number; longitude: number },
+  ) {
+    const ui = (loc?: { latitude: number; longitude: number }) => (
+      <ThemeProvider>
+        <LanguageProvider>
+          <QueryClientProvider client={queryClient}>
+            <RainfallMapInner initialNowcast={null} userLocation={loc} />
+          </QueryClientProvider>
+        </LanguageProvider>
+      </ThemeProvider>
+    );
+    const utils = render(ui(userLocation));
+    return { ...utils, rerenderWith: (loc?: { latitude: number; longitude: number }) => utils.rerender(ui(loc)) };
+  }
+
+  function serve(body: string) {
+    const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        throw new Error('HEAD not expected in these tests (no previous data)');
+      }
+      return new Response(body, {
+        status: 200,
+        headers: { 'Last-Modified': LM_NEW_HEADER, 'Content-Type': 'text/csv' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('auto-inspects the user cell when the first grid lands', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId } = renderMap(new QueryClient(), { latitude: 22.3, longitude: 114.2 });
+
+    await vi.waitFor(() => {
+      expect(getByTestId('rain-inspect')).toHaveTextContent('Kwun Tong');
+    });
+    // Half-hourly 1.5 mm reads as 3.0 mm/h, and the straddling wet window
+    // means the pane opens with a verdict, not just a rate.
+    expect(getByTestId('rain-inspect')).toHaveTextContent('3.0 mm/h');
+    expect(getByTestId('rain-inspect')).toHaveTextContent('Raining now');
+  });
+
+  it('a location that lands after the grid still auto-inspects', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, queryByTestId, rerenderWith } = renderMap(new QueryClient());
+
+    // Cache-seeded grid beats the location prop: the chip must not open on
+    // some default cell...
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+
+    // ...then the location resolves and the chip opens on the user's cell.
+    rerenderWith({ latitude: 22.3, longitude: 114.2 });
+    await vi.waitFor(() => {
+      expect(getByTestId('rain-inspect')).toHaveTextContent('3.0 mm/h');
+    });
+    expect(getByTestId('rain-inspect')).toHaveTextContent('Raining now');
+  });
+
+  it('tap opens the readout for the tapped cell, close dismisses it', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, getByRole, queryByTestId } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    // No user location → no auto-inspect: the chip stays closed until tapped.
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+
+    fireEvent.click(getByTestId('maplibre-stub'));
+    const chip = getByTestId('rain-inspect');
+    expect(chip).toHaveTextContent('Kwun Tong');
+    expect(chip).toHaveTextContent('3.0 mm/h');
+    expect(chip).toHaveTextContent('Raining now');
+
+    fireEvent.click(getByRole('button', { name: 'Close rainfall readout' }));
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+  });
+
+  it('tap outside the grid domain opens nothing', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, queryByTestId } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    // Far PRD tap: no honest cell to describe → no chip.
+    fireEvent.click(getByTestId('map-tap-far'));
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+  });
+
+  it('rate follows the painted step while the verdict stays anchored to now', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, getByRole } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    fireEvent.click(getByTestId('maplibre-stub'));
+    expect(getByTestId('rain-inspect')).toHaveTextContent('3.0 mm/h');
+
+    // Scrub to the second step: the tapped cell is dry there, so the rate
+    // drops to 0.0 — but the verdict keeps describing NOW ("Raining now"),
+    // which is the question the chip exists to answer.
+    fireEvent.change(getByRole('slider'), { target: { value: '1' } });
+    const chip = getByTestId('rain-inspect');
+    expect(chip).toHaveTextContent('0.0 mm/h');
+    expect(chip).toHaveTextContent('Raining now');
+  });
+
+  it('a grid refresh never re-opens a dismissed readout', async () => {
+    let gets = 0;
+    const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        // Probe reports a changed file → the refresh re-downloads and the
+        // grid identity actually changes.
+        return new Response(null, { status: 200, headers: { 'Last-Modified': LM_REFRESH_HEADER } });
+      }
+      gets += 1;
+      const body = gets === 1 ? tapFixtureCsv() : DRY_CSV;
+      return new Response(body, {
+        status: 200,
+        headers: { 'Last-Modified': LM_NEW_HEADER, 'Content-Type': 'text/csv' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getByTestId, getByRole, queryByTestId } = renderMap(
+      new QueryClient(),
+      { latitude: 22.3, longitude: 114.2 },
+    );
+
+    await vi.waitFor(() => expect(getByTestId('rain-inspect')).toBeInTheDocument());
+    fireEvent.click(getByRole('button', { name: 'Close rainfall readout' }));
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+
+    // Refresh lands a NEW grid (the dry one — the no-rain chip proves the
+    // transition processed): the dismissed readout must stay closed.
+    fireEvent.click(getByRole('button', { name: 'Refresh gridded nowcast' }));
+    await vi.waitFor(() => {
+      expect(getByTestId('no-rain-chip')).toBeInTheDocument();
+    });
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
   });
 });
