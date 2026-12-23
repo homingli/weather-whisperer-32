@@ -343,6 +343,49 @@
   animation: progress-indeterminate 1.4s ease-in-out infinite;
 }
 
+/* ── Nowcast step slider (NowcastTimelineBar) ── */
+/* appearance-none strips the NATIVE track AND thumb in WebKit/Chromium, and
+   no thumb rule existed before, so the range input painted as a bare strip
+   with no position indicator. The input element itself is the hit area
+   (44px on phones — the sole step selector below sm — 24px on sm+, both
+   above the WCAG 2.5.8 24px floor); the visible track is a 6px pill drawn
+   by the track pseudo-elements, centered inside it. */
+.nowcast-slider {
+  background: transparent;
+}
+.nowcast-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: hsl(var(--muted));
+}
+.nowcast-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  /* (track 6px − thumb 16px) / 2 centers the thumb on the track. */
+  margin-top: -5px;
+  height: 16px;
+  width: 16px;
+  border: none;
+  border-radius: 9999px;
+  background: hsl(var(--primary));
+  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.25);
+  cursor: pointer;
+}
+.nowcast-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: hsl(var(--muted));
+}
+.nowcast-slider::-moz-range-thumb {
+  height: 16px;
+  width: 16px;
+  border: none;
+  border-radius: 9999px;
+  background: hsl(var(--primary));
+  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.25);
+  cursor: pointer;
+}
+
 /* ── Reduced-motion overrides (WCAG 2.3.3) ────────────────────────── */
 /* @keyframes for entrance animations live in the @media block below so
    they only animate when the user has not requested reduced motion (the
