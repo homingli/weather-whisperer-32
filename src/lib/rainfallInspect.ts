@@ -84,13 +84,22 @@ export function inspectRainCell(
 
   const district = findNearestDistrict(lat, lon, lang);
 
+  // "No rain" carries its horizon claim only while the data backs a whole
+  // hour: a grid expiring in 10 minutes must not read "no rain in the next
+  // 1 h" (the next publish can contradict it within minutes). Sub-hour
+  // no-rain grids degrade to the rate-only readout; rain-expected and
+  // raining-now verdicts never state hours, so they always survive.
+  const subHourNoRain = forecast?.status === 'no-rain' && forecast.horizonMinutes < 60;
+
   return {
     district: district && district.distance <= DISTRICT_NAME_MAX_KM ? district.name : null,
     rateMmPerHour: stepMmToRate(sampled[step]),
-    verdict: forecast
+    verdict: forecast && !subHourNoRain
       ? {
           status: forecast.status,
           startsInMinutes: forecast.startsInMinutes,
+          // Floored, not ceiled: a grid covering 100 min claims "next
+          // 1 h", never a rounded-up 2 the data doesn't back.
           horizonHours: Math.max(1, Math.floor(forecast.horizonMinutes / 60)),
         }
       : null,

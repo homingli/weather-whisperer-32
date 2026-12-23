@@ -809,8 +809,7 @@ describe('RainfallMapInner tap-to-inspect', () => {
     expect(chip).toHaveTextContent('Raining now');
   });
 
-  it('a grid refresh never re-opens a dismissed readout', async () => {
-    let gets = 0;
+  it('a grid refresh never re-opens a dismissed readout', async () => {    let gets = 0;
     const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
       if (init?.method === 'HEAD') {
         // Probe reports a changed file → the refresh re-downloads and the
@@ -840,6 +839,29 @@ describe('RainfallMapInner tap-to-inspect', () => {
     fireEvent.click(getByRole('button', { name: 'Refresh gridded nowcast' }));
     await vi.waitFor(() => {
       expect(getByTestId('no-rain-chip')).toBeInTheDocument();
+    });
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+  });
+
+  it('a dismissal before the location lands keeps the chip closed', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, getByRole, queryByTestId, rerenderWith } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    // Tap and close while no location exists yet — the auto-inspect slot
+    // has never fired.
+    fireEvent.click(getByTestId('maplibre-stub'));
+    expect(getByTestId('rain-inspect')).toBeInTheDocument();
+    fireEvent.click(getByRole('button', { name: 'Close rainfall readout' }));
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+
+    // GPS resolves late: the chip must NOT re-open itself — a dismissal
+    // always wins, whatever order it arrives in.
+    rerenderWith({ latitude: 22.3, longitude: 114.2 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
     });
     expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
   });

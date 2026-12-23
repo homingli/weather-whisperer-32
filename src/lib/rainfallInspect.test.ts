@@ -96,4 +96,21 @@ describe('inspectRainCell', () => {
     expect(inspect?.rateMmPerHour).toBeCloseTo(3.0);
     expect(inspect?.verdict).toBeNull();
   });
+
+  it('sub-hour no-rain horizon → rate only, no "next {n} h" claim', () => {
+    // Last window ends 16:30; 15:55 leaves a 35-min horizon — too short
+    // for an honest "next {n} h" claim.
+    const late = Date.parse('2026-09-17T15:55:00+08:00');
+    const inspect = inspectRainCell(kowloonGrid, 22.3, 114.2, 0, 'en', late);
+    expect(inspect?.rateMmPerHour).toBeCloseTo(3.0);
+    expect(inspect?.verdict).toBeNull();
+  });
+
+  it('sub-hour rain-expected verdict survives (it states minutes, not hours)', () => {
+    const late = Date.parse('2026-09-17T15:55:00+08:00');
+    const verdict = inspectRainCell(kowloonGrid, 22.318, 114.22, 0, 'en', late)?.verdict;
+    // Wet window opens 16:00 — five minutes out.
+    expect(verdict?.status).toBe('rain-expected');
+    expect(verdict?.startsInMinutes).toBe(5);
+  });
 });

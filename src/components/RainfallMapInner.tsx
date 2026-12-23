@@ -593,7 +593,9 @@ export default function RainfallMapInner({
   // wild: a cache-seeded grid beats the geolocation prop, a slow GPS fix
   // beats a cold fetch. An explicit tap or a dismissal afterwards always
   // wins — later grid refreshes and location moves never re-open the chip
-  // over a closed one.
+  // over a closed one. Dismissal spends the auto-inspect slot too (see
+  // closeInspect): a tap+dismiss that happened before the location resolved
+  // must not be answered by the chip re-opening itself on arrival.
   const [autoInspected, setAutoInspected] = useState(false);
   const locKey = userLocation ? `${userLocation.latitude},${userLocation.longitude}` : null;
   const [lastLocKey, setLastLocKey] = useState<string | null>(null);
@@ -694,7 +696,12 @@ export default function RainfallMapInner({
   const handleMapClick = useCallback((lng: number, lat: number) => {
     setInspectPoint({ lat, lon: lng });
   }, []);
-  const closeInspect = useCallback(() => setInspectPoint(null), []);
+  const closeInspect = useCallback(() => {
+    setInspectPoint(null);
+    // Dismissal spends the auto-inspect slot: the chip must not re-open
+    // itself when the location resolves after the user closed it.
+    setAutoInspected(true);
+  }, [setAutoInspected]);
 
   return (
     <div className="absolute inset-0 flex flex-col">
