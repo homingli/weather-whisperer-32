@@ -69,6 +69,12 @@ export const RainfallMap = ({ userLocation, mount = true, cropFirst = false }: {
   // banner's query, so the prompt (and its "~2.7MB" copy) would misdescribe
   // the cost. Only the full-domain-first desktop/mobile-prompt path gates.
   const promptGated = !cropFirst && !isLoaded;
+  // The shell's no-swipe is prompt-era only. Crop-first must never carry it
+  // here — not even on a cache hit: Swiper's noSwipingSelector matches
+  // ANCESTORS, so a shell-level class would defeat the inner's deliberate
+  // swipeable-during-load window (the live inner applies no-swipe itself
+  // once there is a map to touch).
+  const shellNoSwipe = !cropFirst && isLoaded;
 
   return (
     <div className="editorial-card overflow-hidden">
@@ -79,7 +85,7 @@ export const RainfallMap = ({ userLocation, mount = true, cropFirst = false }: {
 
       <div
         ref={areaRef}
-        className={`rainfall-map-area relative h-[min(70vh,800px)] min-h-[400px] w-full bg-muted/20${isLoaded ? ' no-swipe' : ''}`}
+        className={`rainfall-map-area relative h-[min(70vh,800px)] min-h-[400px] w-full bg-muted/20${shellNoSwipe ? ' no-swipe' : ''}`}
       >
         {promptGated ? (
           <div className="absolute inset-0 z-1000 flex flex-col items-center justify-center bg-background/85 pointer-events-none">

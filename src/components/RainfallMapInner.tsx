@@ -518,17 +518,24 @@ export default function RainfallMapInner({
 
   // Blocking load: nothing renderable yet AND the source we are waiting on is
   // still loading — the full-screen spinner/progress state. Crop-first with
-  // the crop on screen is NEVER blocking: the whole-region download runs
-  // behind a live view (its progress rides the thin top bar instead).
+  // any grid on screen is NEVER blocking: the whole-region download runs
+  // behind a live view (its progress rides the thin top bar instead), and a
+  // background crop refresh behind a live region view must not flash a
+  // spinner over it.
   const blockingLoad = cropFirst
-    ? showFull && !fullData
-      ? !cropResult && (cropQuery.isLoading || fullIsLoading)
-      : cropQuery.isLoading
+    ? showFull && fullData
+      ? false
+      : showFull
+        ? !cropResult && (cropQuery.isLoading || fullIsLoading)
+        : cropQuery.isLoading
     : !fullData && fullIsLoading;
 
   // Overlay vs pill split, per active source: an error with nothing on
   // screen blocks (overlay); an error with data on screen degrades to the
-  // pill so the map stays interactive.
+  // pill so the map stays interactive. By design, a "Nearby view" tap during
+  // a crop outage lands here as the overlay — nearby data genuinely failed —
+  // and the scope chip above it stays as the documented escape hatch back to
+  // the working region view.
   const activeSourceError = onScreenIsCrop ? !!cropQuery.error : !!fullError;
   const blockingError = !activeResult && activeSourceError;
   const staleError = !!activeResult && activeSourceError;

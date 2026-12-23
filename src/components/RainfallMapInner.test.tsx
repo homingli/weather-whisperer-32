@@ -536,6 +536,13 @@ describe('RainfallMapInner crop-first slide', () => {
       () => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4),
       { timeout: 4000 },
     );
+    // Let the final 502 commit to React state before tapping: retries are
+    // exhausted at this point (crop, crop retry, full, full retry), so a
+    // short settle is deterministic. Tapping earlier could read a closure
+    // with fullError still unset and skip the full re-arm.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
     const callsBeforeRetry = fetchMock.mock.calls.length;
 
     // One tap must re-arm both: retrying the crop alone would re-hit the
