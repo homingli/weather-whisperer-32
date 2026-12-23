@@ -1,12 +1,14 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CloudRain, MapPinned, Maximize2, RefreshCw } from 'lucide-react';
+import { CloudRain, MapPinned, Maximize2, RefreshCw, Umbrella, X } from 'lucide-react';
 import { useLanguage, formatString } from '@/contexts/LanguageContext';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { PRD_BOUNDS } from '@/lib/hko-weather';
 import { TIMING } from '@/lib/constants';
 import { parseRainfallCSVText, buildRainGrid, type RainGrid } from '@/lib/rainfallGrid';
 import { RAINFALL_BANDS } from '@/lib/rainfallBands';
+import { inspectRainCell, type RainCellInspection } from '@/lib/rainfallInspect';
 import { scheduleCacheWrite, touchNowcastCache, type NowcastCacheRead } from '@/lib/nowcastCache';
 import { fetchLocalRainNowcast, localNowcastQueryKey } from '@/lib/nowcastLocal';
 import { MapLibreMap } from './MapLibreMap';
@@ -307,6 +309,9 @@ export default function RainfallMapInner({
   // mode without a sentinel like -1.
   const [bytesReceived, setBytesReceived] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  // Tap-to-inspect: the map coordinate whose cell readout chip is open.
+  // Null = chip closed (initial, dismissed, or no honest cell to describe).
+  const [inspectPoint, setInspectPoint] = useState<{ lat: number; lon: number } | null>(null);
   // Scope toggle (cropFirst only). True once the user (or the crop-failure
   // fallback below) asked for the whole-region view; the full query stays
   // disabled until then, so opening the map slide never downloads it.
@@ -577,10 +582,36 @@ export default function RainfallMapInner({
 
   // A freshly parsed grid resets the timeline to step 0. Render-phase
   // adjustment on the grid identity (was: effect + synchronous setState).
-  const [lastGrid, setLastGrid] = useState(grid);
+  // The sentinel initial (undefined ≠ null grid) makes a cache-seeded first
+  // render count as an arrival too, so the auto-inspect below fires on
+  // every path the first grid can take.
+  const [lastGrid, setLastGrid] = useState<RainGrid | null | undefined>(undefined);
+  // Auto-inspect runs exactly once per mount — on the first grid arrival OR
+  // the first sighting of a location, whichever happens LAST — opening the
+  // readout on the user's own cell so the pane answers "is it raining HERE"
+  // instead of only a territory-wide picture. Both orders happen in the
+  // wild: a cache-seeded grid beats the geolocation prop, a slow GPS fix
+  // beats a cold fetch. An explicit tap or a dismissal afterwards always
+  // wins — later grid refreshes and location moves never re-open the chip
+  // over a closed one. Dismissal spends the auto-inspect slot too (see
+  // closeInspect): a tap+dismiss that happened before the location resolved
+  // must not be answered by the chip re-opening itself on arrival.
+  const [autoInspected, setAutoInspected] = useState(false);
+  const locKey = userLocation ? `${userLocation.latitude},${userLocation.longitude}` : null;
+  const [lastLocKey, setLastLocKey] = useState<string | null>(null);
+  const tryAutoInspect = () => {
+    if (autoInspected || inspectPoint) return;
+    setAutoInspected(true);
+    setInspectPoint({ lat: userLocation!.latitude, lon: userLocation!.longitude });
+  };
   if (lastGrid !== grid) {
     setLastGrid(grid);
     if (stepCount > 0) setActiveStepIndex(0);
+    if (grid && userLocation) tryAutoInspect();
+  }
+  if (locKey !== lastLocKey) {
+    setLastLocKey(locKey);
+    if (locKey && grid) tryAutoInspect();
   }
 
   useAutoplayStep(isPlaying, stepCount, () => {
@@ -661,6 +692,16 @@ export default function RainfallMapInner({
     setActiveStepIndex(index);
     setIsPlaying(false);
   }, []);
+
+  const handleMapClick = useCallback((lng: number, lat: number) => {
+    setInspectPoint({ lat, lon: lng });
+  }, []);
+  const closeInspect = useCallback(() => {
+    setInspectPoint(null);
+    // Dismissal spends the auto-inspect slot: the chip must not re-open
+    // itself when the location resolves after the user closed it.
+    setAutoInspected(true);
+  }, [setAutoInspected]);
 
   return (
     <div className="absolute inset-0 flex flex-col">
@@ -797,6 +838,7 @@ export default function RainfallMapInner({
           marker={userLocation ? [userLocation.longitude, userLocation.latitude] : undefined}
           rainfall={rainfallGeoJson}
           onMap={handleMapRef}
+          onMapClick={handleMapClick}
         />
 
         {!blockingLoad && (
@@ -806,11 +848,19 @@ export default function RainfallMapInner({
           />
         )}
 
-        {/* Bottom-left stack: no-rain status + the scope toggle. The container
-            owns the absolute placement the no-rain chip used to carry, so a
-            dry district crop shows the verdict and the whole-region escape
-            hatch stacked instead of fighting for the same corner. */}
+        {/* Bottom-left stack: tap-to-inspect readout + no-rain status + the
+            scope toggle. The container owns the absolute placement the
+            no-rain chip used to carry, so a dry district crop shows the
+            verdict and the whole-region escape hatch stacked instead of
+            fighting for the same corner. */}
         <div className="absolute bottom-4 left-4 z-400 flex flex-col items-start gap-2">
+          <RainInspectCallout
+            point={inspectPoint}
+            grid={grid}
+            activeStepIndex={activeStepIndex}
+            onClose={closeInspect}
+          />
+
           {/* No-rain chip: valid data arrived but nothing is drawn — either
               the payload is dry (grid null) or every cell in the active step
               is under the 0.2 mm trace floor (empty feature collection).
@@ -868,5 +918,99 @@ function MapScopeToggle({ showFull, onToggle }: { showFull: boolean; onToggle: (
         {t(showFull ? 'nowcast.scopeNearby' : 'nowcast.scopeFull')}
       </span>
     </button>
+  );
+}
+
+/**
+ * Tap-to-inspect readout chip (RainfallMapInner only — the MSC map is a
+ * raster with no cell grid in memory to inspect). Answers the question HK
+ * users actually ask — "is it raining in Sha Tin / when does it start
+ * THERE?" — instead of leaving only the territory-wide color bands: one
+ * line of "district · rate · verdict", opened by tapping the map and
+ * auto-opened on the user's own cell when the first grid lands.
+ *
+ * "Now" comes from useMinuteTick (the render-safe wall clock) so the
+ * "in ~N min" phrasing stays honest without a Date.now() call in a render
+ * body; the rate follows the ACTIVE timeline step — the one the map is
+ * painting — while the verdict is always anchored to now, independent of
+ * scrubbing. The visible text is deliberately NOT a live region (a
+ * minute-by-minute countdown would re-announce forever); a sr-only
+ * role="status" twin carries only verdict-stable content, mirroring
+ * RainStartStrip. Styling matches the map's other bottom-left chips.
+ */
+function RainInspectCallout({ point, grid, activeStepIndex, onClose }: {
+  point: { lat: number; lon: number } | null;
+  grid: RainGrid | null;
+  activeStepIndex: number;
+  onClose: () => void;
+}) {
+  const { t, language } = useLanguage();
+  const now = useMinuteTick();
+
+  const inspection = useMemo<RainCellInspection | null>(
+    () => (point && grid ? inspectRainCell(grid, point.lat, point.lon, activeStepIndex, language, now) : null),
+    [point, grid, activeStepIndex, language, now],
+  );
+
+  if (!point || !inspection) return null;
+
+  const { district, rateMmPerHour, verdict } = inspection;
+  const rate = formatString(t('nowcast.inspectRate'), rateMmPerHour.toFixed(1));
+
+  let verdictText: string | null = null;
+  let srStatus: string;
+  if (verdict?.status === 'raining-now') {
+    verdictText = t('rainstart.now');
+    srStatus = verdictText;
+  } else if (verdict?.status === 'rain-expected') {
+    verdictText = formatString(t('rainstart.inMinutes'), verdict.startsInMinutes ?? 0);
+    srStatus = t('nowcast.inspectRainExpectedSr');
+  } else if (verdict) {
+    // no-rain, scoped to the grid's own (≈2 h) horizon, not a vague "soon".
+    verdictText = formatString(
+      t('nowcast.inspectNoRain'),
+      formatString(t('rainstart.horizon'), verdict.horizonHours),
+    );
+    srStatus = verdictText;
+  } else {
+    // Stale grid (every window closed): rate only, no time claim.
+    srStatus = '';
+  }
+
+  const segments = [district, rate, verdictText].filter((s): s is string => !!s);
+  const srText = [district, rate, srStatus].filter(Boolean).join(', ');
+
+  return (
+    <div
+      data-testid="rain-inspect"
+      className="flex max-w-[min(90%,320px)] items-center gap-1.5 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs"
+    >
+      {verdict?.status === 'raining-now' ? (
+        <Umbrella className="w-3.5 h-3.5 shrink-0 text-weather-rain" aria-hidden="true" />
+      ) : (
+        <CloudRain className="w-3.5 h-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      )}
+      <span className="truncate text-foreground/90">
+        {segments.map((segment, i) => (
+          <span key={segment} className={i === 0 && district ? 'font-semibold' : undefined}>
+            {i > 0 && <span className="text-muted-foreground/60"> · </span>}
+            {segment}
+          </span>
+        ))}
+      </span>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label={t('nowcast.inspectClose')}
+        title={t('nowcast.inspectClose')}
+        className="ml-0.5 inline-flex shrink-0 items-center justify-center min-h-11 min-w-11 p-1 -m-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        <X className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+      {/* Verdict-stable twin for screen readers (see component comment). */}
+      <span role="status" className="sr-only">
+        {srText}
+      </span>
+    </div>
   );
 }

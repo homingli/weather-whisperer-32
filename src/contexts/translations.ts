@@ -298,6 +298,12 @@ export const translations: Record<Language, Record<string, string>> = {
     'nowcast.scopeNearby': 'Nearby view',
     'nowcast.scopeShowFull': 'Switch rainfall map to the whole region',
     'nowcast.scopeShowNearby': 'Switch rainfall map to the nearby view',
+    // Tap-to-inspect readout chip: rate + verdict for the tapped cell.
+    // Verdict phrasing reuses rainstart.*; these carry what it lacks.
+    'nowcast.inspectRate': '{0} mm/h',
+    'nowcast.inspectNoRain': 'No rain in the {0}',
+    'nowcast.inspectRainExpectedSr': 'rain expected',
+    'nowcast.inspectClose': 'Close rainfall readout',
 
     // MSC (Vancouver) nowcast — GeoMet WMS. Step controls / loading / error
     // states reuse nowcast.*; these keys are MSC-specific (D-006).
@@ -679,6 +685,12 @@ export const translations: Record<Language, Record<string, string>> = {
     'nowcast.scopeNearby': '附近區域',
     'nowcast.scopeShowFull': '將降雨地圖切換至全區域',
     'nowcast.scopeShowNearby': '將降雨地圖切換至附近區域',
+    // Tap-to-inspect readout chip: rate + verdict for the tapped cell.
+    // Verdict phrasing reuses rainstart.*; these carry what it lacks.
+    'nowcast.inspectRate': '{0} 毫米/小時',
+    'nowcast.inspectNoRain': '{0}內預計無雨',
+    'nowcast.inspectRainExpectedSr': '預計有雨',
+    'nowcast.inspectClose': '關閉雨量讀數',
 
     // MSC（溫哥華）預報 — GeoMet WMS。步驟控制／載入／錯誤狀態沿用 nowcast.*，以下為 MSC 專用鍵（D-006）。
     'msc.legendTitle': '降水強度',

@@ -1,0 +1,107 @@
+// Tap-to-inspect readout for the HKO gridded rainfall map (RainfallMapInner):
+// one tapped coordinate → district name + rain rate + "when will it rain"
+// verdict for the nearest grid cell. Pure — the component owns language,
+// "now" and rendering; this module owns the geography and semantics.
+//
+// Unit note: the grid stores HALF-HOURLY ACCUMULATED mm (the source CSV's
+// column header is "Half-hourly Nowcast Accumulated Rainfall (mm)"), but
+// people ask "how heavy is the rain" in mm/h — the readout converts by ×2
+// so the chip speaks intensity, not accumulation.
+
+import { type RainGrid, hkoStepEndToEpoch, sampleRainGridAt } from './rainfallGrid';
+import { computeRainStart, HKO_STEP_MIN, type RainStartStatus, type RainStep } from './rain-start';
+import { findNearestDistrict } from './hko-stations';
+
+/**
+ * A district name is only shown while the tap plausibly sits INSIDE that
+ * district. The nowcast grid covers the whole PRD, and nearest-centroid
+ * matching degrades gracefully inside HK (~2-4 km between district
+ * centroids) but lies outside it — a Shenzhen tap must not read "North
+ * District". Beyond this radius every HK district centroid is too far for
+ * the label to be truthful, so the chip drops the name segment.
+ */
+const DISTRICT_NAME_MAX_KM = 5;
+
+/** Grid mm (half-hourly accumulation) → mm/h rain rate. */
+function stepMmToRate(mm: number): number {
+  return mm * 2;
+}
+
+export interface RainCellInspection {
+  /** Nearest HK district in the requested language, null when the tap is
+   *  too far from every district centroid (PRD taps outside HK). */
+  district: string | null;
+  /** Rain rate at `activeStep`'s cell, mm/h (grid mm × 2). */
+  rateMmPerHour: number;
+  /**
+   * "When will it rain here" verdict, computed over the cell's full
+   * nowcast series — always anchored to now, independent of which step
+   * the timeline is scrubbed to. Null when every window has already
+   * closed (stale grid) or none parses.
+   */
+  verdict: {
+    status: RainStartStatus;
+    /** Minutes from now until rain starts ('rain-expected' only). */
+    startsInMinutes?: number;
+    /** Grid-covered forward horizon in whole hours (≥ 1), for the
+     *  "no rain in the next {n} h" phrasing. Floored, not ceiled, so the
+     *  claim never outruns the data: a grid covering 100 min says "next
+     *  1 h", not a rounded-up 2. */
+    horizonHours: number;
+  } | null;
+}
+
+/**
+ * Inspect the grid cell nearest to (lat, lon) for the tap-to-inspect
+ * readout. Returns null when the point falls outside the nowcast domain
+ * (beyond half a boundary cell) — there is no honest cell to describe.
+ */
+export function inspectRainCell(
+  grid: RainGrid,
+  lat: number,
+  lon: number,
+  activeStep: number,
+  lang: 'en' | 'tc',
+  now: number = Date.now(),
+): RainCellInspection | null {
+  const sampled = sampleRainGridAt(grid, lat, lon);
+  if (!sampled) return null;
+
+  const step = Math.max(0, Math.min(activeStep, grid.stepCount - 1));
+
+  // Same window construction as seriesFromNowcastGrid, from the already-
+  // sampled values (one nearest-cell search serves both rate and verdict).
+  const windows: RainStep[] = [];
+  for (let s = 0; s < grid.stepCount; s++) {
+    const end = hkoStepEndToEpoch(grid.stepEndTimesRaw[s] ?? '');
+    if (end === null) continue;
+    windows.push({ startMs: end - HKO_STEP_MIN * 60_000, endMs: end, mm: sampled[s] });
+  }
+
+  const forecast = windows.length > 0
+    ? computeRainStart({ nowcast: windows, now })
+    : null;
+
+  const district = findNearestDistrict(lat, lon, lang);
+
+  // "No rain" carries its horizon claim only while the data backs a whole
+  // hour: a grid expiring in 10 minutes must not read "no rain in the next
+  // 1 h" (the next publish can contradict it within minutes). Sub-hour
+  // no-rain grids degrade to the rate-only readout; rain-expected and
+  // raining-now verdicts never state hours, so they always survive.
+  const subHourNoRain = forecast?.status === 'no-rain' && forecast.horizonMinutes < 60;
+
+  return {
+    district: district && district.distance <= DISTRICT_NAME_MAX_KM ? district.name : null,
+    rateMmPerHour: stepMmToRate(sampled[step]),
+    verdict: forecast && !subHourNoRain
+      ? {
+          status: forecast.status,
+          startsInMinutes: forecast.startsInMinutes,
+          // Floored, not ceiled: a grid covering 100 min claims "next
+          // 1 h", never a rounded-up 2 the data doesn't back.
+          horizonHours: Math.max(1, Math.floor(forecast.horizonMinutes / 60)),
+        }
+      : null,
+  };
+}
