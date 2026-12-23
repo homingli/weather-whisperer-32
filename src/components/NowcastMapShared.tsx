@@ -81,8 +81,17 @@ export function NowcastTimelineBar({
           max={stepTimes.length - 1}
           value={activeStepIndex}
           onChange={(e) => onSelectStep(parseInt(e.target.value))}
-          className="w-full h-1.5 sm:h-2 bg-muted rounded-lg appearance-none cursor-pointer accent-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          /* The input is the hit area — 44px on phones, where this slider is
+             the sole step selector once the label row hides (24px on sm+,
+             both above WCAG 2.5.8's floor); the .nowcast-slider CSS draws
+             the 6px track pill and the primary thumb inside it. h-11 costs
+             no bar height: the row is already 44px via the play button. */
+          className="nowcast-slider w-full h-11 sm:h-6 rounded-lg appearance-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           aria-label={t('nowcast.slider')}
+          /* Screen readers announce the step TIME, not a bare index — the
+             label row (sm+) is display:none on phones, so this is the only
+             time-labeled step navigation a mobile SR user gets. */
+          aria-valuetext={stepTimes[activeStepIndex]}
         />
         {/* Step labels, sm+ only (mobile relies on the slider — see the
             component comment). Many GeoMet/HKO steps overflow a 440+ px

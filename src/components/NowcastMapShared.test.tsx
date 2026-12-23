@@ -149,4 +149,20 @@ describe('NowcastTimelineBar', () => {
     // targets it and skips the step-label buttons.
     expect(screen.getByText('17:00', { selector: 'span' })).toBeInTheDocument();
   });
+
+  it('announces the step time through the slider, not a bare index', () => {
+    renderWithLanguage(
+      <NowcastTimelineBar
+        stepTimes={['16:30', '17:00', '17:30']}
+        activeStepIndex={1}
+        isPlaying={false}
+        onTogglePlay={() => {}}
+        onSelectStep={() => {}}
+      />,
+    );
+    // With the label row hidden on phones the slider is the only step
+    // control a screen-reader user reaches — aria-valuetext must carry the
+    // time so "timeline, 17:00" is announced instead of "timeline, 2".
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', '17:00');
+  });
 });
