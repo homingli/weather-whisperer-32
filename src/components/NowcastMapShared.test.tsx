@@ -8,6 +8,11 @@
 // NowcastTimelineBar — the horizontally-scrolling step-label row carries
 // data-swiper-no-swipe, the hook MobileSwiperDeck's noSwipingSelector reads
 // to keep the row's horizontal scroll from being hijacked into a deck swipe.
+// The bar compacts to a single row on phones (labels are sm+ only — the
+// slider is the step selector there), so the play button and the time
+// readout are the mobile-visible contract: 44px tap target, active step
+// time always readable. jsdom ignores responsive CSS, so the label-row
+// tests below cover both breakpoints' DOM.
 
 import { describe, it, expect, vi } from 'vitest';
 import { LanguageProvider } from '@/contexts/LanguageProvider';
@@ -109,5 +114,39 @@ describe('NowcastTimelineBar', () => {
     await user.click(screen.getByRole('button', { name: '17:30' }));
     expect(onSelectStep).toHaveBeenCalledWith(2);
     expect(screen.getByRole('button', { name: '17:00' })).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('keeps the play button at the repo 44px mobile tap target', () => {
+    renderWithLanguage(
+      <NowcastTimelineBar
+        stepTimes={['16:30', '17:00', '17:30']}
+        activeStepIndex={1}
+        isPlaying={false}
+        onTogglePlay={() => {}}
+        onSelectStep={() => {}}
+      />,
+    );
+    // The bar is the mobile map slide's single control row, so its primary
+    // button must meet the same 44px floor as the map's basemap/refresh
+    // controls (which carry min-h-11/min-w-11 for the same reason).
+    const play = screen.getByRole('button', { name: /play/i });
+    expect(play).toHaveClass('min-h-11');
+    expect(play).toHaveClass('min-w-11');
+  });
+
+  it('shows the active step time in the non-button readout', () => {
+    renderWithLanguage(
+      <NowcastTimelineBar
+        stepTimes={['16:30', '17:00', '17:30']}
+        activeStepIndex={1}
+        isPlaying={false}
+        onTogglePlay={() => {}}
+        onSelectStep={() => {}}
+      />,
+    );
+    // The labels row is display:none below sm, so on phones this readout is
+    // the ONLY place the active step time is legible — selector:'span'
+    // targets it and skips the step-label buttons.
+    expect(screen.getByText('17:00', { selector: 'span' })).toBeInTheDocument();
   });
 });
