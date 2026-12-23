@@ -525,8 +525,21 @@ export default function RainfallMapInner({
   // pill so the map stays interactive.
   const blockingError = !activeResult && (onScreenIsCrop ? !!cropQuery.error : !!fullError);
   const staleError = !!activeResult && (onScreenIsCrop ? !!cropQuery.error : !!fullError);
-  const refetchActive = onScreenIsCrop ? cropQuery.refetch : fullRefetch;
   const activeIsFetching = onScreenIsCrop ? cropQuery.isFetching : fullIsFetching;
+  // Retry for the overlay/pill: follows the on-screen source — but when the
+  // crop was auto-upgraded to the whole-region fetch and BOTH failed (nothing
+  // renderable), one tap must re-arm both queries. Retrying the crop alone
+  // would re-hit the known-broken endpoint while the recoverable full fetch
+  // sat idle behind an already-satisfied `enabled`, stranding the user on the
+  // overlay until the next background cycle.
+  const retryOnScreenSource = () => {
+    if (onScreenIsCrop) {
+      void cropQuery.refetch();
+      if (showFull && fullError) void fullRefetch();
+      return;
+    }
+    void fullRefetch();
+  };
 
   // Crop fetch failed with no data at all → auto-upgrade to the whole-region
   // fetch (cropUnavailable above). Full fetch failed while the crop is still
@@ -674,7 +687,7 @@ export default function RainfallMapInner({
           time={updateTime ? formatString(t('nowcast.updated'), updateTime) : undefined}
           basemapIsDark={basemapIsDark}
           onToggleBasemap={toggleBasemap}
-          onRefresh={() => refetchActive()}
+          onRefresh={() => retryOnScreenSource()}
           refreshDisabled={activeIsFetching}
           refreshSpinning={activeIsFetching}
         />
@@ -743,14 +756,14 @@ export default function RainfallMapInner({
             Both follow the ACTIVE source: while the crop is on screen the
             crop query's state drives them, even mid whole-region download. */}
         {blockingError && (
-          <MapErrorOverlay onRetry={() => refetchActive()} />
+          <MapErrorOverlay onRetry={() => retryOnScreenSource()} />
         )}
 
         {/* Stale-data indicator: previous fetch failed, current data is
             still on screen. */}
         {staleError && (
           <StaleErrorPill
-            onRetry={() => refetchActive()}
+            onRetry={() => retryOnScreenSource()}
             retryDisabled={activeIsFetching}
             retrySpinning={activeIsFetching}
           />

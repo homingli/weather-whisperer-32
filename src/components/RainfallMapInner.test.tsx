@@ -515,6 +515,42 @@ describe('RainfallMapInner crop-first slide', () => {
     expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('mode=full');
   });
 
+  it('double failure (crop 502 + full 502) → overlay retry re-arms BOTH queries', async () => {
+    const serverDown = () =>
+      new Response(JSON.stringify({ error: 'upstream_error' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    fetchMock = vi.fn(async () => serverDown());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getByRole, findByText } = renderCropFirst(new QueryClient());
+
+    // Crop fails (~1s retry), auto-upgrade fires the full fetch, which fails
+    // too (~1s retry) → nothing renderable, error overlay. The overlay can
+    // paint while the full query's own retry is still pending, so wait for
+    // that attempt to land before tapping: the settled double-failure state
+    // is crop, crop retry, full, full retry = 4 calls.
+    expect(await findByText('Failed to load data', {}, { timeout: 6000 })).toBeInTheDocument();
+    await vi.waitFor(
+      () => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4),
+      { timeout: 4000 },
+    );
+    const callsBeforeRetry = fetchMock.mock.calls.length;
+
+    // One tap must re-arm both: retrying the crop alone would re-hit the
+    // known-broken endpoint while the recoverable full fetch sat idle.
+    fireEvent.click(getByRole('button', { name: 'Try Again' }));
+    await vi.waitFor(() => {
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
+    });
+    const retriedUrls = fetchMock.mock.calls
+      .slice(callsBeforeRetry)
+      .map((call) => String(call[0]));
+    expect(retriedUrls.some((u) => u.includes('lat=22.300'))).toBe(true);
+    expect(retriedUrls.some((u) => u.includes('mode=full'))).toBe(true);
+  });
+
   it('dry crop (valid, header-only) → no-rain chip, no full fetch', async () => {
     fetchMock = vi.fn(async (url: string | URL) => {
       if (String(url).includes('mode=full')) {
