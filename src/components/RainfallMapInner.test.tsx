@@ -22,10 +22,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LanguageProvider } from '@/contexts/LanguageProvider';
 import { ThemeProvider } from '@/contexts/ThemeProvider';
 import { UnitsProvider } from '@/contexts/UnitsProvider';
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import RainfallMapInner from './RainfallMapInner';
 import { TIMING } from '@/lib/constants';
-import type { NowcastCacheRead } from '@/lib/nowcastCache';
+import { readNowcastCache, type NowcastCacheRead } from '@/lib/nowcastCache';
 import { parseRainfallCSVText, buildRainGrid, type RainGrid } from '@/lib/rainfallGrid';
 
 vi.mock('./MapLibreMap', () => ({
@@ -382,5 +382,253 @@ describe('RainfallMapInner arrival → display', () => {
     expect(queryByTestId('no-rain-chip')).not.toBeInTheDocument();
     expect(queryByTestId('rain-grid')).not.toBeInTheDocument();
     expect(queryClient.getQueryData(['hkoGriddedRainfallNowcast'])).toBeUndefined();
+  });
+});
+
+// ── Crop-first mobile slide ─────────────────────────────────────────────────
+//
+// cropFirst renders the KB-sized district crop — the same React Query entry
+// the rain-start banner auto-loads (nowcastLocal.ts) — as the default view,
+// and parks the ~sparse full-domain download behind the "Whole region" chip
+// (or a crop fetch failure). Fixtures route by URL shape: the crop carries
+// lat=/lon=, the full domain carries mode=full.
+
+/** Distinct cell count from the crop fixture's 2: the scope swap is only
+ *  observable if the full-domain body lands as a different rainfall count. */
+const FULL_CSV = [
+  HEADER,
+  '202609171730,202609171800,22.300,114.200,1.00',
+  '202609171730,202609171800,22.318,114.220,2.00',
+  '202609171730,202609171800,22.336,114.240,3.00',
+].join('\n');
+
+function renderCropFirst(queryClient: QueryClient) {
+  return render(
+    <ThemeProvider>
+      <LanguageProvider>
+        <QueryClientProvider client={queryClient}>
+          <RainfallMapInner
+            initialNowcast={null}
+            cropFirst
+            userLocation={{ latitude: 22.3, longitude: 114.2 }}
+          />
+        </QueryClientProvider>
+      </LanguageProvider>
+    </ThemeProvider>,
+  );
+}
+
+describe('RainfallMapInner crop-first slide', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const realFetch = globalThis.fetch;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    globalThis.fetch = realFetch;
+    window.localStorage.clear();
+  });
+
+  it('renders the crop without touching the full endpoint, and never writes the full cache', async () => {
+    fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('mode=full')) {
+        throw new Error('full domain must not be fetched while the crop view is default');
+      }
+      return new Response(wetCsv('202609171730'), {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    window.localStorage.clear();
+
+    const { getByTestId } = renderCropFirst(new QueryClient());
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
+    });
+    // Crop mode only: exactly one fetch, the crop URL.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('lat=22.300');
+    // The crop's rows must not pose as a full-domain snapshot in the
+    // localStorage cache the whole-region view reads as initialData.
+    expect(readNowcastCache()).toBeNull();
+  });
+
+  it('"Whole region" tap fetches the full domain while the crop stays on screen', async () => {
+    let resolveFull: ((r: Response) => void) | undefined;
+    fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('mode=full')) {
+        return new Promise<Response>((resolve) => {
+          resolveFull = resolve;
+        });
+      }
+      return new Response(wetCsv('202609171730'), {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getByTestId, getByRole } = renderCropFirst(new QueryClient());
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
+    });
+
+    fireEvent.click(getByRole('button', { name: 'Switch rainfall map to the whole region' }));
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(String(fetchMock.mock.calls[1][0])).toContain('mode=full');
+    // The crop grid stays painted while the download runs — the upgrade must
+    // not blank a view that is already useful.
+    expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
+
+    resolveFull?.(new Response(FULL_CSV, { status: 200, headers: { 'Content-Type': 'text/csv' } }));
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '3');
+    });
+    // Destination naming: once the whole region is up, the chip offers back.
+    expect(getByRole('button', { name: 'Switch rainfall map to the nearby view' })).toBeInTheDocument();
+  });
+
+  it('crop fetch failure falls back to the full domain automatically', async () => {
+    fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('mode=full')) {
+        return new Response(FULL_CSV, { status: 200, headers: { 'Content-Type': 'text/csv' } });
+      }
+      // The function's 502 contract for an upstream failure.
+      return new Response(JSON.stringify({ error: 'upstream_error' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getByTestId } = renderCropFirst(new QueryClient());
+    // The crop query's own retry: 1 delays the terminal failure ~1s, then the
+    // fallback upgrades to the whole-region fetch — the pre-crop-first
+    // behavior — instead of an error overlay over a KB-sized miss.
+    await vi.waitFor(
+      () => {
+        expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '3');
+      },
+      { timeout: 5000 },
+    );
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('mode=full');
+  });
+
+  it('double failure (crop 502 + full 502) → overlay retry re-arms BOTH queries', async () => {
+    const serverDown = () =>
+      new Response(JSON.stringify({ error: 'upstream_error' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    fetchMock = vi.fn(async () => serverDown());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getByRole, findByText } = renderCropFirst(new QueryClient());
+
+    // Crop fails (~1s retry), auto-upgrade fires the full fetch, which fails
+    // too (~1s retry) → nothing renderable, error overlay. The overlay can
+    // paint while the full query's own retry is still pending, so wait for
+    // that attempt to land before tapping: the settled double-failure state
+    // is crop, crop retry, full, full retry = 4 calls.
+    expect(await findByText('Failed to load data', {}, { timeout: 6000 })).toBeInTheDocument();
+    await vi.waitFor(
+      () => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4),
+      { timeout: 4000 },
+    );
+    // Let the final 502 commit to React state before tapping: retries are
+    // exhausted at this point (crop, crop retry, full, full retry), so a
+    // short settle is deterministic. Tapping earlier could read a closure
+    // with fullError still unset and skip the full re-arm.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    const callsBeforeRetry = fetchMock.mock.calls.length;
+
+    // One tap must re-arm both: retrying the crop alone would re-hit the
+    // known-broken endpoint while the recoverable full fetch sat idle.
+    fireEvent.click(getByRole('button', { name: 'Try Again' }));
+    await vi.waitFor(() => {
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
+    });
+    const retriedUrls = fetchMock.mock.calls
+      .slice(callsBeforeRetry)
+      .map((call) => String(call[0]));
+    expect(retriedUrls.some((u) => u.includes('lat=22.300'))).toBe(true);
+    expect(retriedUrls.some((u) => u.includes('mode=full'))).toBe(true);
+  });
+
+  it('dry crop (valid, header-only) → no-rain chip, no full fetch', async () => {
+    fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('mode=full')) {
+        throw new Error('full domain must not be fetched for a dry crop');
+      }
+      // api/nowcast.ts crop contract: a fully-dry district is a VALID
+      // outcome served as a header-only CSV.
+      return new Response(HEADER, { status: 200, headers: { 'Content-Type': 'text/csv' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getByTestId, queryByText } = renderCropFirst(new QueryClient());
+    await vi.waitFor(() => {
+      expect(getByTestId('no-rain-chip')).toHaveTextContent('No rain detected right now');
+    });
+    expect(queryByText('Failed to load data')).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('desktop (cropFirst off) never fetches the crop endpoint', async () => {
+    fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        throw new Error('HEAD not expected in these tests (no previous data)');
+      }
+      return new Response(wetCsv('202609171730'), {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getByTestId } = render(
+      <ThemeProvider>
+        <LanguageProvider>
+          <QueryClientProvider client={new QueryClient()}>
+            <RainfallMapInner initialNowcast={null} />
+          </QueryClientProvider>
+        </LanguageProvider>
+      </ThemeProvider>,
+    );
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
+    });
+    for (const call of fetchMock.mock.calls) {
+      expect(String(call[0])).not.toContain('lat=');
+    }
+  });
+
+  it('map area stays deck-swipeable during the blocking load, then owns touch once live', async () => {
+    let resolveCrop: ((r: Response) => void) | undefined;
+    fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('mode=full')) {
+        return new Response(FULL_CSV, { status: 200, headers: { 'Content-Type': 'text/csv' } });
+      }
+      return new Promise<Response>((resolve) => {
+        resolveCrop = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { container, getByTestId } = renderCropFirst(new QueryClient());
+
+    // Pending crop = blocking load: the area must NOT carry no-swipe, or a
+    // slow crop-fallback download would trap the user on the slide.
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).not.toBeInTheDocument();
+
+    resolveCrop?.(new Response(wetCsv('202609171730'), { status: 200, headers: { 'Content-Type': 'text/csv' } }));
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
+    });
+    // Live map owns touch again: pan yields to MapLibre, not the deck.
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).toBeInTheDocument();
   });
 });

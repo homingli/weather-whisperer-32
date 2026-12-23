@@ -268,6 +268,8 @@ export const translations: Record<Language, Record<string, string>> = {
     'nowcast.view': 'View Rainfall Map',
     'nowcast.desc': 'See if rain is coming within 2 hours.',
     'nowcast.legend': 'Rainfall (mm)',
+    'nowcast.legendShow': 'Show legend: {0}',
+    'nowcast.legendHide': 'Hide legend: {0}',
     'nowcast.updated': 'Updated: {0}',
     'nowcast.mapLabel': 'Gridded rainfall nowcast map',
     'nowcast.play': 'Play timeline',
@@ -290,6 +292,12 @@ export const translations: Record<Language, Record<string, string>> = {
     // 0.2 mm trace floor. Distinguishes "no rain" from a fetch failure.
     'nowcast.noRainDetected': 'No rain detected right now',
     'nowcast.traceOnly': 'Only trace rain (< 0.2 mm) — too light to show',
+    // Map scope toggle (crop-first mobile slide): the LABEL names the view the
+    // tap switches TO; the aria-label names the action.
+    'nowcast.scopeFull': 'Whole region',
+    'nowcast.scopeNearby': 'Nearby view',
+    'nowcast.scopeShowFull': 'Switch rainfall map to the whole region',
+    'nowcast.scopeShowNearby': 'Switch rainfall map to the nearby view',
 
     // MSC (Vancouver) nowcast — GeoMet WMS. Step controls / loading / error
     // states reuse nowcast.*; these keys are MSC-specific (D-006).
@@ -644,6 +652,8 @@ export const translations: Record<Language, Record<string, string>> = {
     'nowcast.view': '查看降雨地圖',
     'nowcast.desc': '即時掌握未來兩小時雨區動向。',
     'nowcast.legend': '降雨量 (毫米)',
+    'nowcast.legendShow': '顯示圖例：{0}',
+    'nowcast.legendHide': '隱藏圖例：{0}',
     'nowcast.updated': '更新時間: {0}',
     'nowcast.mapLabel': '網格雨量預報地圖',
     'nowcast.play': '播放時間線',
@@ -664,6 +674,11 @@ export const translations: Record<Language, Record<string, string>> = {
     // 用於區分「沒有雨水」與「載入失敗」。
     'nowcast.noRainDetected': '現時沒有偵測到雨水',
     'nowcast.traceOnly': '只有微量雨水（低於 0.2 毫米），太輕未能顯示',
+    // 地圖範圍切換（手機版先顯示附近裁切）：標籤指按下後切換到的視圖；aria 標籤描述動作。
+    'nowcast.scopeFull': '全區域',
+    'nowcast.scopeNearby': '附近區域',
+    'nowcast.scopeShowFull': '將降雨地圖切換至全區域',
+    'nowcast.scopeShowNearby': '將降雨地圖切換至附近區域',
 
     // MSC（溫哥華）預報 — GeoMet WMS。步驟控制／載入／錯誤狀態沿用 nowcast.*，以下為 MSC 專用鍵（D-006）。
     'msc.legendTitle': '降水強度',

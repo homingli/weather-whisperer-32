@@ -170,3 +170,62 @@ describe('RainfallMap mount gate', () => {
     expect(await screen.findByTestId('rainfall-map-inner')).toBeInTheDocument();
   });
 });
+
+describe('RainfallMap crop-first slide', () => {
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('renders the inner with no cache and no "Load Map" prompt', async () => {
+    // The prompt exists because the full domain costs ~2.7 MB. The crop-first
+    // slide's default view is the KB-sized district crop the banner already
+    // loaded, so the size-based opt-in — and its "~2.7MB" copy — would
+    // misdescribe the cost. The inner takes over loading/fallback states.
+    window.localStorage.clear();
+    render(
+      <LanguageProvider>
+        <RainfallMap mount={true} cropFirst />
+      </LanguageProvider>,
+    );
+
+    expect(await screen.findByTestId('rainfall-map-inner')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /load map/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps the shell map area swipeable (no-swipe arrives with the live map)', async () => {
+    // The prompt phase was swipeable so a slow load never trapped the user on
+    // the slide; crop-first has no prompt phase, and the shell must not
+    // re-introduce the trap: its `no-swipe` is prompt-era only, and the live
+    // inner carries the class itself. The inner is mocked here, so absence
+    // at shell level is the whole assertion.
+    window.localStorage.clear();
+    const { container } = render(
+      <LanguageProvider>
+        <RainfallMap mount={true} cropFirst />
+      </LanguageProvider>,
+    );
+    await settle();
+
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).not.toBeInTheDocument();
+  });
+
+  it('shell stays swipeable even on a fresh full-domain cache hit', async () => {
+    // Swiper's noSwipingSelector matches ANCESTORS: a shell-level no-swipe
+    // (previously applied from a cache hit) would defeat the inner's
+    // deliberate swipeable-during-load window — up to a ~20s deck lock on a
+    // slow crop endpoint for anyone who had ever opened the whole region.
+    writeNowcastCache(
+      [{ endTime: '2026-12-13 08:00', lat: 22.3, lon: 114.17, value: 1.5 }],
+      '2026-12-13 08:00',
+      0,
+    );
+    const { container } = render(
+      <LanguageProvider>
+        <RainfallMap mount={true} cropFirst />
+      </LanguageProvider>,
+    );
+    await settle();
+
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).not.toBeInTheDocument();
+  });
+});
