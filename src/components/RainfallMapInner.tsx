@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CloudRain, RefreshCw } from 'lucide-react';
+import { CloudRain, MapPinned, Maximize2, RefreshCw } from 'lucide-react';
 import { useLanguage, formatString } from '@/contexts/LanguageContext';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { PRD_BOUNDS } from '@/lib/hko-weather';
@@ -8,6 +8,7 @@ import { TIMING } from '@/lib/constants';
 import { parseRainfallCSVText, buildRainGrid, type RainGrid } from '@/lib/rainfallGrid';
 import { RAINFALL_BANDS } from '@/lib/rainfallBands';
 import { scheduleCacheWrite, touchNowcastCache, type NowcastCacheRead } from '@/lib/nowcastCache';
+import { fetchLocalRainNowcast, localNowcastQueryKey } from '@/lib/nowcastLocal';
 import { MapLibreMap } from './MapLibreMap';
 import { rainfallGridToGeoJson } from '@/lib/rainfallGeoJson';
 import {
@@ -78,8 +79,27 @@ const withOneOffParam = (url: string, param: string): string =>
   `${url}${url.includes('?') ? '&' : '?'}${param}=${Date.now()}`;
 
 /** Query cache key, hoisted so queryFn's freshness probe can read the
- * previous result through queryClient.getQueryData. */
+ *  previous result through queryClient.getQueryData. */
 const NOWCAST_QUERY_KEY = ['hkoGriddedRainfallNowcast'] as const;
+
+/** Half-width of the crop box in degrees — mirrors CROP_SPAN_DEG in
+ *  api/nowcast.ts (the server owns the actual crop; this only sizes the
+ *  viewport fallback when a crop produced no grid at all, i.e. every cell
+ *  in the box was dry and the response carried no rows to bound). */
+const CROP_BOX_HALF_DEG = 0.1;
+
+/** Bounds of the crop box around a location, used when the crop grid is
+ *  null (fully dry district): the viewport still needs to frame the area
+ *  the (empty) data is authoritative for, instead of zooming to the whole
+ *  PRD as if something were there to see. */
+function cropBoxBounds(loc: UserLocation) {
+  return {
+    minLat: loc.latitude - CROP_BOX_HALF_DEG,
+    maxLat: loc.latitude + CROP_BOX_HALF_DEG,
+    minLon: loc.longitude - CROP_BOX_HALF_DEG,
+    maxLon: loc.longitude + CROP_BOX_HALF_DEG,
+  };
+}
 
 /** Shared parse→cache→result tail for both fetch paths (stream,
  * no-stream fallback). A well-formed payload with zero rain cells resolves
@@ -259,6 +279,7 @@ async function fetchNowcastLastModified(signal: AbortSignal): Promise<number | n
 export default function RainfallMapInner({
   userLocation,
   initialNowcast,
+  cropFirst = false,
 }: {
   userLocation?: UserLocation;
   /** Cached sparse rows from the 15-min localStorage cache. When present, we
@@ -267,6 +288,14 @@ export default function RainfallMapInner({
    *  round-trip and no loading state. Carries the source CSV's Last-Modified
    *  so the first background refetch can HEAD-probe instead of downloading. */
   initialNowcast?: NowcastCacheRead | null;
+  /** Crop-first mode (the mobile deck slide): render the KB-sized district
+   *  crop — the same query the rain-start banner auto-loads — as the default
+   *  view, and fetch the full PRD domain only when the user asks ("Whole
+   *  region" chip) or the crop is unavailable. The full payload is sparse
+   *  rain rows, so it is largest exactly during rain events — the moment a
+   *  3–10 s download is most likely to lose the user. Desktop keeps the
+   *  full-domain-first behavior. */
+  cropFirst?: boolean;
 }) {
   const viewportInit = useRef(false);
   const prevUserLoc = useRef<string | null>(null);
@@ -277,6 +306,10 @@ export default function RainfallMapInner({
   // mode without a sentinel like -1.
   const [bytesReceived, setBytesReceived] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  // Scope toggle (cropFirst only). True once the user (or the crop-failure
+  // fallback below) asked for the whole-region view; the full query stays
+  // disabled until then, so opening the map slide never downloads it.
+  const [showFull, setShowFull] = useState(false);
   const { basemapIsDark, toggleBasemap } = useBasemapDark();
 
   // Build the grid from the cached rows once at mount. Memoized on
@@ -316,8 +349,61 @@ export default function RainfallMapInner({
   // map exists to fix.
   const minZoom = isMobile ? 8 : 9;
 
+  // ── District crop query (cropFirst only) ──
+  // Subscribes to the SAME React Query cache entry the rain-start banner's
+  // auto-load (useNowcastAutoLoad) fills, so reaching this slide usually
+  // finds the KB-sized crop already in memory and the map paints with no
+  // network round-trip. This observer can also fire the fetch itself when
+  // the slide is reached before idle-arming ran (fast swipe). Refresh
+  // cadence mirrors the auto-load hook so either observer keeps the entry
+  // fresh. The crop never touches the localStorage full-domain cache — the
+  // crop's rows must not pose as a full-domain snapshot (see
+  // fetchLocalRainNowcast, which does no scheduleCacheWrite).
+  const cropLat = cropFirst && userLocation ? userLocation.latitude : undefined;
+  const cropLon = cropFirst && userLocation ? userLocation.longitude : undefined;
+  const cropQuery = useQuery({
+    queryKey:
+      cropLat !== undefined && cropLon !== undefined
+        ? localNowcastQueryKey(cropLat, cropLon)
+        : ['hkoLocalRainNowcast', 'no-city'],
+    queryFn: ({ signal }) => fetchLocalRainNowcast(cropLat!, cropLon!, signal),
+    enabled: cropLat !== undefined && cropLon !== undefined,
+    staleTime: TIMING.NOWCAST_CACHE_TTL_MS,
+    refetchInterval: (query) => {
+      const cachedAt = query.state.dataUpdatedAt;
+      if (!cachedAt) return TIMING.NOWCAST_CACHE_TTL_MS;
+      // Floor at the failure-retry cadence, same rationale as the full query
+      // below: a negative raw delta after a failed refresh would disable the
+      // auto-refresh timer for the rest of the session.
+      return Math.max(
+        cachedAt + TIMING.NOWCAST_CACHE_TTL_MS - Date.now(),
+        TIMING.REFETCH_ON_FAILURE_MS,
+      );
+    },
+    retry: 1,
+    retryDelay: 1000,
+  });
+
+  // Crop fetch failed with nothing to show: fall back to the full domain so
+  // the slide degrades to the pre-crop-first behavior instead of an error
+  // overlay over a KB-sized miss. A failed REFRESH with crop data still on
+  // screen is NOT this case — the stale pill covers it and the crop view
+  // stays (the scope adjustment below only acts when there is no crop data).
+  const cropUnavailable = cropFirst && cropQuery.isError && !cropQuery.data;
+
   const queryClient = useQueryClient();
-  const { data, error, isLoading, isFetching, refetch } = useQuery({
+  const {
+    data: fullData,
+    error: fullError,
+    isLoading: fullIsLoading,
+    isFetching: fullIsFetching,
+    refetch: fullRefetch,
+  } = useQuery({
+    // Crop-first keeps the ~sparse download parked until the whole-region
+    // view is requested (chip tap) or the crop endpoint failed outright;
+    // desktop fetches as before. initialData from the localStorage cache
+    // makes a user's second whole-region visit instant within the TTL.
+    enabled: !cropFirst || showFull || cropUnavailable,
     queryKey: NOWCAST_QUERY_KEY,
     queryFn: async ({ signal }) => {
       // Don't pre-seed progress: keep showing the spinner until the first
@@ -397,16 +483,70 @@ export default function RainfallMapInner({
     retryDelay: 1000,
   });
 
-  const grid = data?.grid ?? null;
+  // ── Active source: what is actually on screen ──
+  // Crop-first: the crop grid renders by default; a whole-region request
+  // keeps the crop visible until the full grid arrives (no loading flash
+  // over an already-useful view). Once the full grid exists it wins while
+  // showFull holds. Desktop: the full grid is the only source.
+  const cropResult = cropQuery.data ?? null;
+  const activeResult: { grid: RainGrid | null; updateTime: string } | null = cropFirst
+    ? (showFull ? (fullData ?? cropResult) : cropResult)
+    : (fullData ?? null);
+  // True when what is on screen came from the crop query (drives whose
+  // error/fetch state the pill, retry button and refresh control reflect).
+  const onScreenIsCrop = cropFirst && !(showFull && fullData);
+
+  const grid = activeResult?.grid ?? null;
   const stepCount = grid?.stepCount ?? 0;
   const stepTimes = grid?.stepTimes ?? [];
-  const updateTime = data?.updateTime || '';
+  const updateTime = activeResult?.updateTime || '';
   const dataBounds = grid ? gridBounds(grid) : null;
+  // A dry district crop builds no grid: frame the crop box itself so the
+  // (empty) view stays on the neighborhood the "no rain" verdict covers.
+  const activeBounds = dataBounds ?? (cropFirst && userLocation ? cropBoxBounds(userLocation) : null);
   const rainfallGeoJson = useMemo(
     () => grid ? rainfallGridToGeoJson(grid, activeStepIndex) : undefined,
     [grid, activeStepIndex],
   );
   const { t } = useLanguage();
+
+  // Blocking load: nothing renderable yet AND the source we are waiting on is
+  // still loading — the full-screen spinner/progress state. Crop-first with
+  // the crop on screen is NEVER blocking: the whole-region download runs
+  // behind a live view (its progress rides the thin top bar instead).
+  const blockingLoad = cropFirst
+    ? showFull && !fullData
+      ? !cropResult && (cropQuery.isLoading || fullIsLoading)
+      : cropQuery.isLoading
+    : !fullData && fullIsLoading;
+
+  // Overlay vs pill split, per active source: an error with nothing on
+  // screen blocks (overlay); an error with data on screen degrades to the
+  // pill so the map stays interactive.
+  const blockingError = !activeResult && (onScreenIsCrop ? !!cropQuery.error : !!fullError);
+  const staleError = !!activeResult && (onScreenIsCrop ? !!cropQuery.error : !!fullError);
+  const refetchActive = onScreenIsCrop ? cropQuery.refetch : fullRefetch;
+  const activeIsFetching = onScreenIsCrop ? cropQuery.isFetching : fullIsFetching;
+
+  // Crop fetch failed with no data at all → auto-upgrade to the whole-region
+  // fetch (cropUnavailable above). Full fetch failed while the crop is still
+  // visible → revert to the crop view: the user keeps a working map, the chip
+  // remains for a retry, and nothing strands them on a broken upgrade.
+  // Both are render-phase state adjustments (the pattern the grid reset
+  // below uses), not effects — the scope flip is a function of query state,
+  // so deriving it at render keeps one source of truth and stays Compiler-
+  // optimizable.
+  const upgradeFailed = cropFirst && showFull && !!fullError && !fullData && !!cropResult;
+  const [lastCropUnavailable, setLastCropUnavailable] = useState(cropUnavailable);
+  if (lastCropUnavailable !== cropUnavailable) {
+    setLastCropUnavailable(cropUnavailable);
+    if (cropUnavailable) setShowFull(true);
+  }
+  const [lastUpgradeFailed, setLastUpgradeFailed] = useState(upgradeFailed);
+  if (lastUpgradeFailed !== upgradeFailed) {
+    setLastUpgradeFailed(upgradeFailed);
+    if (upgradeFailed) setShowFull(false);
+  }
 
   // A freshly parsed grid resets the timeline to step 0. Render-phase
   // adjustment on the grid identity (was: effect + synchronous setState).
@@ -425,7 +565,18 @@ export default function RainfallMapInner({
   // panning/zooming a blank basemap that would mislead them about coverage.
   // Declared before the viewport effect below consumes mapRef — the compiler
   // flags lexical use-before-declaration even inside effect bodies.
-  const { mapRef, handleMapRef } = useMapLockRef(!!data && !isLoading);
+  const { mapRef, handleMapRef } = useMapLockRef(!!activeResult && !blockingLoad);
+
+  // The active extent as a stable string: a crop ⇄ whole-region switch
+  // materially changes the bounds (11 km box ⇄ PRD domain) and the viewport
+  // must follow, while per-refresh object identity churn on activeBounds
+  // must not trigger refits. Rounded to the grid's 3-decimal cell precision.
+  const prevBoundsKey = useRef('');
+  const boundsKey = activeBounds
+    ? [activeBounds.minLat, activeBounds.maxLat, activeBounds.minLon, activeBounds.maxLon]
+        .map((v) => v.toFixed(3))
+        .join(',')
+    : '';
 
   useEffect(() => {
     const map = mapRef.current;
@@ -434,14 +585,33 @@ export default function RainfallMapInner({
     const locKey = userLocation ? `${userLocation.latitude},${userLocation.longitude}` : null;
     const userChanged = locKey && locKey !== prevUserLoc.current;
 
+    if (cropFirst) {
+      // Crop-first frames whatever is on screen — the district box (even when
+      // its grid came back empty) or the whole region after a scope switch —
+      // so the view always matches the area the verdict is about.
+      if (!viewportInit.current || userChanged || boundsKey !== prevBoundsKey.current) {
+        if (activeBounds) {
+          map.fitBounds(
+            [[activeBounds.minLon, activeBounds.minLat], [activeBounds.maxLon, activeBounds.maxLat]],
+            { padding: 50 },
+          );
+          viewportInit.current = true;
+          prevBoundsKey.current = boundsKey;
+          if (locKey) prevUserLoc.current = locKey;
+        }
+      }
+      return;
+    }
+
     if (!viewportInit.current || userChanged) {
       if (userLocation) {
       map.setCenter([userLocation.longitude, userLocation.latitude]);
       map.setZoom(12);
         prevUserLoc.current = locKey;
         viewportInit.current = true;
-      } else if (dataBounds) {
-        map.fitBounds([[dataBounds.minLon, dataBounds.minLat], [dataBounds.maxLon, dataBounds.maxLat]], { padding: 50 });
+      } else if (activeBounds) {
+        // Desktop: activeBounds === dataBounds (no crop-first framing).
+        map.fitBounds([[activeBounds.minLon, activeBounds.minLat], [activeBounds.maxLon, activeBounds.maxLat]], { padding: 50 });
         viewportInit.current = true;
       } else {
         map.fitBounds([[PRD_BOUNDS.minLon, PRD_BOUNDS.minLat], [PRD_BOUNDS.maxLon, PRD_BOUNDS.maxLat]], { padding: 50 });
@@ -450,13 +620,13 @@ export default function RainfallMapInner({
     }
     // mapRef is a stable ref object from useMapLockRef — listed for the
     // exhaustive-deps check, never changes identity.
-  }, [userLocation, dataBounds, mapRef]);
+  }, [userLocation, activeBounds, boundsKey, cropFirst, mapRef]);
 
-  // Slow-network chip: when the initial fetch takes >10 s, surface a
+  // Slow-network chip: when the blocking load takes >10 s, surface a
   // "Slow connection" message above the determinate bar so the user knows
-  // the spinner isn't stuck. Cleared when isLoading flips false (success
+  // the spinner isn't stuck. Cleared when the load flips false (success
   // OR failure → error overlay / stale indicator takes over).
-  const isSlow = useSlowFlag(isLoading);
+  const isSlow = useSlowFlag(blockingLoad);
 
   // Manual step selection (slider or label click) pauses autoplay, matching
   // the MSC map.
@@ -467,7 +637,7 @@ export default function RainfallMapInner({
 
   return (
     <div className="absolute inset-0 flex flex-col">
-      {!isLoading && stepCount > 0 && (
+      {!blockingLoad && stepCount > 0 && (
         <NowcastTimelineBar
           stepTimes={stepTimes}
           activeStepIndex={activeStepIndex}
@@ -504,12 +674,15 @@ export default function RainfallMapInner({
           time={updateTime ? formatString(t('nowcast.updated'), updateTime) : undefined}
           basemapIsDark={basemapIsDark}
           onToggleBasemap={toggleBasemap}
-          onRefresh={() => refetch()}
-          refreshDisabled={isFetching}
-          refreshSpinning={isFetching}
+          onRefresh={() => refetchActive()}
+          refreshDisabled={activeIsFetching}
+          refreshSpinning={activeIsFetching}
         />
-        {/* First load: spinner → determinate bar OR indeterminate animation */}
-        {isLoading && (
+        {/* First load: spinner → determinate bar OR indeterminate animation.
+            Crop-first sets no progress state while the KB crop loads, so this
+            paints the plain spinner branch for it; the progress modes below
+            belong to the whole-region download only. */}
+        {blockingLoad && (
           <div className="absolute inset-0 z-1001 flex items-center justify-center bg-background/50 backdrop-blur-xs">
             {isSlow && <SlowChip />}
             {downloadProgress !== null ? (
@@ -546,8 +719,10 @@ export default function RainfallMapInner({
           </div>
         )}
 
-        {/* Background refetch: thin bar at top of map */}
-        {!isLoading && isFetching && (downloadProgress !== null || bytesReceived !== null) && (
+        {/* Background refetch: thin bar at top of map. Always the whole-region
+            download — the crop sets no progress state, and while it refreshes
+            the map already shows data. */}
+        {!blockingLoad && fullIsFetching && (downloadProgress !== null || bytesReceived !== null) && (
           <div className="absolute top-0 left-0 right-0 z-10 h-1 bg-muted/60 overflow-hidden">
             {downloadProgress !== null ? (
               <div
@@ -564,18 +739,20 @@ export default function RainfallMapInner({
             (initial fetch failed and there's no cache fallback). When we
             already have a rendered grid — i.e. the background refetch
             failed — we render a small pill instead so the map stays
-            interactive instead of being trapped behind a blocking modal. */}
-        {error && !data && (
-          <MapErrorOverlay onRetry={() => refetch()} />
+            interactive instead of being trapped behind a blocking modal.
+            Both follow the ACTIVE source: while the crop is on screen the
+            crop query's state drives them, even mid whole-region download. */}
+        {blockingError && (
+          <MapErrorOverlay onRetry={() => refetchActive()} />
         )}
 
         {/* Stale-data indicator: previous fetch failed, current data is
             still on screen. */}
-        {error && data && (
+        {staleError && (
           <StaleErrorPill
-            onRetry={() => refetch()}
-            retryDisabled={isFetching}
-            retrySpinning={isFetching}
+            onRetry={() => refetchActive()}
+            retryDisabled={activeIsFetching}
+            retrySpinning={activeIsFetching}
           />
         )}
 
@@ -585,38 +762,81 @@ export default function RainfallMapInner({
           minZoom={minZoom}
           maxZoom={17}
           dark={basemapIsDark}
-          interactive={!!data && !isLoading}
+          interactive={!!activeResult && !blockingLoad}
           ariaLabel={t('nowcast.mapLabel')}
           marker={userLocation ? [userLocation.longitude, userLocation.latitude] : undefined}
           rainfall={rainfallGeoJson}
           onMap={handleMapRef}
         />
 
-        {!isLoading && (
+        {!blockingLoad && (
           <MapLegend
             title={t('nowcast.legend')}
             bands={RAINFALL_BANDS.map(({ color, label }) => ({ color, label }))}
           />
         )}
 
-        {/* No-rain chip: valid data arrived but nothing is drawn — either the
-            whole payload is dry (grid null) or every cell in the active step
-            is under the 0.2 mm trace floor (empty feature collection). Without
-            this, both cases render as a bare basemap that is impossible to
-            tell apart from a fetch failure. Non-blocking, same pattern as the
-            MSC map's no-precipitation chip. */}
-        {!isLoading && data && !error && (!grid || rainfallGeoJson?.features.length === 0) && (
-          <div
-            role="status"
-            aria-live="polite"
-            data-testid="no-rain-chip"
-            className="absolute bottom-4 left-4 z-400 flex items-center gap-2 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs text-muted-foreground"
-          >
-            <CloudRain className="w-3.5 h-3.5 shrink-0" />
-            <span>{grid ? t('nowcast.traceOnly') : t('nowcast.noRainDetected')}</span>
-          </div>
-        )}
+        {/* Bottom-left stack: no-rain status + the scope toggle. The container
+            owns the absolute placement the no-rain chip used to carry, so a
+            dry district crop shows the verdict and the whole-region escape
+            hatch stacked instead of fighting for the same corner. */}
+        <div className="absolute bottom-4 left-4 z-400 flex flex-col items-start gap-2">
+          {/* No-rain chip: valid data arrived but nothing is drawn — either
+              the payload is dry (grid null) or every cell in the active step
+              is under the 0.2 mm trace floor (empty feature collection).
+              Without this, both cases render as a bare basemap that is
+              impossible to tell apart from a fetch failure. Non-blocking,
+              same pattern as the MSC map's no-precipitation chip. */}
+          {!blockingLoad && activeResult && !staleError && (!grid || rainfallGeoJson?.features.length === 0) && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="no-rain-chip"
+              className="flex items-center gap-2 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs text-muted-foreground"
+            >
+              <CloudRain className="w-3.5 h-3.5 shrink-0" />
+              <span>{grid ? t('nowcast.traceOnly') : t('nowcast.noRainDetected')}</span>
+            </div>
+          )}
+
+          {/* Scope toggle (crop-first slide only). Kept visible under the
+              error overlay too (it renders above it): switching to the whole
+              region is also the escape hatch from a failed crop fetch. */}
+          {cropFirst && !blockingLoad && (
+            <MapScopeToggle showFull={showFull} onToggle={() => setShowFull((v) => !v)} />
+          )}
+        </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Scope toggle for the crop-first slide. The LABEL names the view the tap
+ * switches to (destination naming: "Whole region" while nearby, "Nearby
+ * view" while whole); the aria-label names the action. Chip styling matches
+ * the map's other bottom-left chips, with the app's 44 px tap-target floor.
+ */
+function MapScopeToggle({ showFull, onToggle }: { showFull: boolean; onToggle: () => void }) {
+  const { t } = useLanguage();
+  const actionLabel = t(showFull ? 'nowcast.scopeShowNearby' : 'nowcast.scopeShowFull');
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={actionLabel}
+      title={actionLabel}
+      data-testid="map-scope-toggle"
+      className="inline-flex min-h-11 items-center gap-2 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs transition-colors hover:bg-muted/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+    >
+      {showFull ? (
+        <MapPinned className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      ) : (
+        <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      )}
+      <span className="text-muted-foreground">
+        {t(showFull ? 'nowcast.scopeNearby' : 'nowcast.scopeFull')}
+      </span>
+    </button>
   );
 }

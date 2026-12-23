@@ -170,3 +170,38 @@ describe('RainfallMap mount gate', () => {
     expect(await screen.findByTestId('rainfall-map-inner')).toBeInTheDocument();
   });
 });
+
+describe('RainfallMap crop-first slide', () => {
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('renders the inner with no cache and no "Load Map" prompt', async () => {
+    // The prompt exists because the full domain costs ~2.7 MB. The crop-first
+    // slide's default view is the KB-sized district crop the banner already
+    // loaded, so the size-based opt-in — and its "~2.7MB" copy — would
+    // misdescribe the cost. The inner takes over loading/fallback states.
+    window.localStorage.clear();
+    render(
+      <LanguageProvider>
+        <RainfallMap mount={true} cropFirst />
+      </LanguageProvider>,
+    );
+
+    expect(await screen.findByTestId('rainfall-map-inner')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /load map/i })).not.toBeInTheDocument();
+  });
+
+  it('marks the map area no-swipe immediately (no prompt phase)', async () => {
+    // While the prompt shows, swiping from it must drive the deck; once the
+    // map is live, touch belongs to MapLibre. Crop-first starts live.
+    const { container } = render(
+      <LanguageProvider>
+        <RainfallMap mount={true} cropFirst />
+      </LanguageProvider>,
+    );
+    await settle();
+
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).toBeInTheDocument();
+  });
+});

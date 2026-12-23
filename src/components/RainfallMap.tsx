@@ -25,8 +25,15 @@ const LoadingShell = () => {
 
 /** `mount` (default true) is Index's mobile-deck gate: while false the card,
  *  header and "Load Map" prompt render as usual and only RainfallMapInner
- *  waits. See useMapMountGate for the desktop viewport gate. */
-export const RainfallMap = ({ userLocation, mount = true }: { userLocation?: UserLocation; mount?: boolean }) => {
+ *  waits. See useMapMountGate for the desktop viewport gate.
+ *
+ *  `cropFirst` (mobile deck slide) skips the "Load Map" prompt entirely: the
+ *  default view there is the KB-sized district crop, not the ~sparse 2.7 MB
+ *  domain, so the size-based opt-in no longer applies — the inner renders as
+ *  soon as the slide is approached and manages its own loading/fallback
+ *  states. The full cache read stays: it makes the whole-region upgrade
+ *  instant within the TTL. */
+export const RainfallMap = ({ userLocation, mount = true, cropFirst = false }: { userLocation?: UserLocation; mount?: boolean; cropFirst?: boolean }) => {
   // Sync cache read at mount: when the 15-min localStorage cache is fresh we
   // skip the "Load Map" prompt entirely and hand the cached sparse rows
   // straight to RainfallMapInner so the first render shows the parsed grid
@@ -58,6 +65,10 @@ export const RainfallMap = ({ userLocation, mount = true }: { userLocation?: Use
   // gate.
   const [requested, setRequested] = useState(false);
   const ready = gate || requested;
+  // Crop-first has no size-based opt-in: the KB crop auto-arrives with the
+  // banner's query, so the prompt (and its "~2.7MB" copy) would misdescribe
+  // the cost. Only the full-domain-first desktop/mobile-prompt path gates.
+  const promptGated = !cropFirst && !isLoaded;
 
   return (
     <div className="editorial-card overflow-hidden">
@@ -68,9 +79,9 @@ export const RainfallMap = ({ userLocation, mount = true }: { userLocation?: Use
 
       <div
         ref={areaRef}
-        className={`rainfall-map-area relative h-[min(70vh,800px)] min-h-[400px] w-full bg-muted/20${isLoaded ? ' no-swipe' : ''}`}
+        className={`rainfall-map-area relative h-[min(70vh,800px)] min-h-[400px] w-full bg-muted/20${isLoaded || cropFirst ? ' no-swipe' : ''}`}
       >
-        {!isLoaded ? (
+        {promptGated ? (
           <div className="absolute inset-0 z-1000 flex flex-col items-center justify-center bg-background/85 pointer-events-none">
             <CloudRain className="w-12 h-12 text-primary mb-4 opacity-80" />
             <h3 className="text-xl font-semibold mb-2">{t('nowcast.view')}</h3>
@@ -93,7 +104,7 @@ export const RainfallMap = ({ userLocation, mount = true }: { userLocation?: Use
         ) : (
           <ChunkErrorBoundary logLabel="RainfallMap chunk load failed">
             <Suspense fallback={<LoadingShell />}>
-              <RainfallMapInner userLocation={userLocation} initialNowcast={initialNowcast} />
+              <RainfallMapInner userLocation={userLocation} initialNowcast={initialNowcast} cropFirst={cropFirst} />
             </Suspense>
           </ChunkErrorBoundary>
         )}
