@@ -534,6 +534,45 @@ describe('RainfallMapInner crop-first slide', () => {
     expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('mode=full');
   });
 
+  it('crop-failure auto-upgrade shows the download spinner, not the error overlay', async () => {
+    let resolveFull: ((r: Response) => void) | undefined;
+    fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('mode=full')) {
+        return new Promise<Response>((resolve) => {
+          resolveFull = resolve;
+        });
+      }
+      return new Response(JSON.stringify({ error: 'upstream_error' }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getByTestId, container, queryByText } = renderCropFirst(new QueryClient());
+    // Crop fails terminally (~1s retry), auto-upgrade starts the full
+    // download: crop, crop retry, then mode=full.
+    await vi.waitFor(
+      () => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3),
+      { timeout: 5000 },
+    );
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('mode=full');
+    // The pane is LOADING at this point: the blocking spinner owns it (the
+    // wordless RefreshCw branch — the download hasn't produced a chunk yet),
+    // and the crop's failure must not paint the "Failed to load data"
+    // overlay beneath the spinner's translucent veil.
+    await vi.waitFor(() => {
+      expect(container.querySelector('.animate-spin')).toBeInTheDocument();
+    }, { timeout: 3000 });
+    expect(queryByText('Failed to load data')).not.toBeInTheDocument();
+
+    resolveFull?.(new Response(FULL_CSV, { status: 200, headers: { 'Content-Type': 'text/csv' } }));
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '3');
+    });
+    expect(queryByText('Failed to load data')).not.toBeInTheDocument();
+  });
+
   it('double failure (crop 502 + full 502) → overlay retry re-arms BOTH queries', async () => {
     const serverDown = () =>
       new Response(JSON.stringify({ error: 'upstream_error' }), {
