@@ -64,6 +64,8 @@
  * it, the probe would always report null, and every refetch would download.
  */
 
+import { NOWCAST_CROP_SPAN_DEG } from '../src/lib/constants';
+
 const HKO_NOWCAST_CSV_URL =
   'https://data.weather.gov.hk/weatherAPI/hko_data/F3/Gridded_rainfall_nowcast.csv';
 
@@ -193,12 +195,13 @@ function rainRowFilterStream(): TransformStream<Uint8Array, Uint8Array> {
 }
 
 /**
- * Half-width of the crop box in degrees. HKO cell spacing is ~0.018° lat /
- * ~0.0195° lon, so ±0.1° ≈ ±5 cells each way ≈ an 11 km square centered on
- * the requested point — "neighborhood" at HKO's nowcast resolution without
- * sampling single-cell noise.
+ * Half-width of the crop box in degrees. Defined in src/lib/constants.ts
+ * (NOWCAST_CROP_SPAN_DEG) and re-exported under the local name: the
+ * client-side tap-to-inspect coverage box derives from the same value, so
+ * the crop the server cuts and the box the client treats as covered can
+ * never drift apart.
  */
-const CROP_SPAN_DEG = 0.1;
+const CROP_SPAN_DEG = NOWCAST_CROP_SPAN_DEG;
 
 /** Upstream budget for the HKO fetch. The client's own budget is 10 s
  *  (LOCAL_NOWCAST_TIMEOUT_MS) — deliberately larger, so a cold fetch where

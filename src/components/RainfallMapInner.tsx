@@ -5,10 +5,10 @@ import { useLanguage, formatString } from '@/contexts/LanguageContext';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { PRD_BOUNDS } from '@/lib/hko-weather';
-import { TIMING } from '@/lib/constants';
+import { TIMING, NOWCAST_CROP_SPAN_DEG } from '@/lib/constants';
 import { parseRainfallCSVText, buildRainGrid, type RainGrid } from '@/lib/rainfallGrid';
 import { RAINFALL_BANDS } from '@/lib/rainfallBands';
-import { inspectRainCell, type RainCellInspection } from '@/lib/rainfallInspect';
+import { inspectRainCell, type RainCellInspection, type RainCoverageBox } from '@/lib/rainfallInspect';
 import { scheduleCacheWrite, touchNowcastCache, type NowcastCacheRead } from '@/lib/nowcastCache';
 import { fetchLocalRainNowcast, localNowcastQueryKey } from '@/lib/nowcastLocal';
 import { MapLibreMap } from './MapLibreMap';
@@ -84,22 +84,17 @@ const withOneOffParam = (url: string, param: string): string =>
  *  previous result through queryClient.getQueryData. */
 const NOWCAST_QUERY_KEY = ['hkoGriddedRainfallNowcast'] as const;
 
-/** Half-width of the crop box in degrees — mirrors CROP_SPAN_DEG in
- *  api/nowcast.ts (the server owns the actual crop; this only sizes the
- *  viewport fallback when a crop produced no grid at all, i.e. every cell
- *  in the box was dry and the response carried no rows to bound). */
-const CROP_BOX_HALF_DEG = 0.1;
-
 /** Bounds of the crop box around a location, used when the crop grid is
- *  null (fully dry district): the viewport still needs to frame the area
- *  the (empty) data is authoritative for, instead of zooming to the whole
- *  PRD as if something were there to see. */
+ *  null (fully dry district) and for the tap-to-inspect coverage box: the
+ *  viewport/readout must treat exactly the square the server crops
+ *  (NOWCAST_CROP_SPAN_DEG, shared with api/nowcast.ts) as authoritative,
+ *  instead of zooming to the whole PRD as if something were there to see. */
 function cropBoxBounds(loc: UserLocation) {
   return {
-    minLat: loc.latitude - CROP_BOX_HALF_DEG,
-    maxLat: loc.latitude + CROP_BOX_HALF_DEG,
-    minLon: loc.longitude - CROP_BOX_HALF_DEG,
-    maxLon: loc.longitude + CROP_BOX_HALF_DEG,
+    minLat: loc.latitude - NOWCAST_CROP_SPAN_DEG,
+    maxLat: loc.latitude + NOWCAST_CROP_SPAN_DEG,
+    minLon: loc.longitude - NOWCAST_CROP_SPAN_DEG,
+    maxLon: loc.longitude + NOWCAST_CROP_SPAN_DEG,
   };
 }
 
@@ -502,6 +497,18 @@ export default function RainfallMapInner({
   // error/fetch state the pill, retry button and refresh control reflect).
   const onScreenIsCrop = cropFirst && !(showFull && fullData);
 
+  // Tap-to-inspect coverage box, per on-screen source: the crop pane covers
+  // the square the server cropped around the user (± NOWCAST_CROP_SPAN_DEG);
+  // the whole-region pane covers the published PRD box. The wire grid only
+  // carries WET cells, so without this a dry-day tap (or the auto-inspect of
+  // the user's own cell) misses the wet lattice and the readout silently
+  // never renders — inspectRainCell turns in-box lattice misses into the
+  // honest 0.0 mm/h + no-rain answer. Null only when a crop pane has no
+  // user location at all (no box to claim → dead taps, as before).
+  const inspectCoverage: RainCoverageBox | null = onScreenIsCrop
+    ? (userLocation ? cropBoxBounds(userLocation) : null)
+    : PRD_BOUNDS;
+
   const grid = activeResult?.grid ?? null;
   const stepCount = grid?.stepCount ?? 0;
   const stepTimes = grid?.stepTimes ?? [];
@@ -865,6 +872,7 @@ export default function RainfallMapInner({
             point={inspectPoint}
             grid={grid}
             activeStepIndex={activeStepIndex}
+            coverage={inspectCoverage}
             onClose={closeInspect}
           />
 
@@ -945,18 +953,22 @@ function MapScopeToggle({ showFull, onToggle }: { showFull: boolean; onToggle: (
  * role="status" twin carries only verdict-stable content, mirroring
  * RainStartStrip. Styling matches the map's other bottom-left chips.
  */
-function RainInspectCallout({ point, grid, activeStepIndex, onClose }: {
+function RainInspectCallout({ point, grid, activeStepIndex, coverage, onClose }: {
   point: { lat: number; lon: number } | null;
   grid: RainGrid | null;
   activeStepIndex: number;
+  /** The on-screen pane's coverage box (crop square or PRD bounds); turns
+   *  in-box wet-lattice misses into the honest no-rain answer instead of a
+   *  silent dead tap. */
+  coverage: RainCoverageBox | null;
   onClose: () => void;
 }) {
   const { t, language } = useLanguage();
   const now = useMinuteTick();
 
   const inspection = useMemo<RainCellInspection | null>(
-    () => (point && grid ? inspectRainCell(grid, point.lat, point.lon, activeStepIndex, language, now) : null),
-    [point, grid, activeStepIndex, language, now],
+    () => (point && grid ? inspectRainCell(grid, point.lat, point.lon, activeStepIndex, language, now, coverage) : null),
+    [point, grid, activeStepIndex, language, now, coverage],
   );
 
   if (!point || !inspection) return null;

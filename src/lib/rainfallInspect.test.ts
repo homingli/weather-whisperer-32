@@ -113,4 +113,61 @@ describe('inspectRainCell', () => {
     expect(verdict?.status).toBe('rain-expected');
     expect(verdict?.startsInMinutes).toBe(5);
   });
+
+  // ── Coverage-box fallback: the dry-day lattice miss ──
+  // The wire payload carries only wet cells, so a tap over dry HK misses the
+  // lattice entirely (both wet lat rows sit ~0.02° apart around 22.30-22.318,
+  // both lon rows around 114.200-114.220). Inside the coverage box that is
+  // HKO-published dry, not a gap: the readout must answer 0.0 mm/h + no-rain
+  // instead of silently not rendering.
+
+  it('lattice miss inside the coverage box → honest no-rain answer', () => {
+    // (22.34, 114.16): outside wet-lattice snapping on BOTH axes (> 0.015°
+    // from every wet lat and lon), squarely inside a Kowloon coverage box.
+    const inspect = inspectRainCell(kowloonGrid, 22.34, 114.16, 0, 'en', NOW, {
+      minLat: 22.2, maxLat: 22.4, minLon: 114.1, maxLon: 114.3,
+    });
+    expect(inspect).not.toBeNull();
+    expect(inspect?.rateMmPerHour).toBe(0);
+    expect(inspect?.verdict?.status).toBe('no-rain');
+    // Last step ends 16:30; now 15:20 → 70 min → floored to 1 h.
+    expect(inspect?.verdict?.horizonHours).toBe(1);
+  });
+
+  it('coverage fallback keeps the sub-hour rule: short horizon → rate only', () => {
+    const late = Date.parse('2026-09-17T15:55:00+08:00');
+    const inspect = inspectRainCell(kowloonGrid, 22.34, 114.16, 0, 'en', late, {
+      minLat: 22.2, maxLat: 22.4, minLon: 114.1, maxLon: 114.3,
+    });
+    expect(inspect?.rateMmPerHour).toBe(0);
+    expect(inspect?.verdict).toBeNull();
+  });
+
+  it('lattice miss outside the coverage box (or with no box) stays dead', () => {
+    // Inside Kowloon but the pane's box is elsewhere (e.g. a different crop).
+    expect(inspectRainCell(kowloonGrid, 22.34, 114.16, 0, 'en', NOW, {
+      minLat: 22.9, maxLat: 23.0, minLon: 113.4, maxLon: 113.6,
+    })).toBeNull();
+    // No coverage supplied → legacy behavior.
+    expect(inspectRainCell(kowloonGrid, 22.34, 114.16, 0, 'en', NOW)).toBeNull();
+  });
+
+  it('coverage fallback never overrides a wet-lattice hit', () => {
+    // Same box, but the tap snaps to the wet cell: real 1.5 mm → 3.0 mm/h.
+    const inspect = inspectRainCell(kowloonGrid, 22.3, 114.2, 0, 'en', NOW, {
+      minLat: 22.2, maxLat: 22.4, minLon: 114.1, maxLon: 114.3,
+    });
+    expect(inspect?.rateMmPerHour).toBeCloseTo(3.0);
+    expect(inspect?.verdict?.status).toBe('raining-now');
+  });
+
+  it('coverage fallback drops the district name when the tap is far from HK', () => {
+    // PRD-centered box, tap near Zhaoqing — > 5 km from every HK district
+    // centroid, so the chip may show rate + verdict but no name.
+    const inspect = inspectRainCell(prdGrid, 22.9, 113.5, 0, 'en', NOW, {
+      minLat: 22.8, maxLat: 23.0, minLon: 113.4, maxLon: 113.6,
+    });
+    expect(inspect).not.toBeNull();
+    expect(inspect?.district).toBeNull();
+  });
 });

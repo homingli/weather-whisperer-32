@@ -52,9 +52,32 @@ export interface RainCellInspection {
 }
 
 /**
+ * The nowcast box the CURRENT pane's payload covers. NOT the wet-cell
+ * lattice: the wire payload carries only rain rows (the cropper and the
+ * full-mode proxy both drop zeros), so on a dry day the lattice shrinks to
+ * wherever rain already falls while the product still authoritatively
+ * covers its whole box. The caller derives it from what is on screen —
+ * crop pane: user location ± NOWCAST_CROP_SPAN_DEG (the same square
+ * api/nowcast.ts crops); full pane: PRD_BOUNDS.
+ */
+export interface RainCoverageBox {
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+}
+
+/**
  * Inspect the grid cell nearest to (lat, lon) for the tap-to-inspect
- * readout. Returns null when the point falls outside the nowcast domain
- * (beyond half a boundary cell) — there is no honest cell to describe.
+ * readout. Returns null when the point falls outside the nowcast domain —
+ * there is no honest cell to describe.
+ *
+ * Domain rule, in order: a wet-lattice hit samples the real cell; a
+ * lattice MISS inside `coverage` still answers — the missing lattice rows
+ * are HKO-published zeros (dry), not gaps, so the honest readout is
+ * 0.0 mm/h plus the no-rain verdict over the grid's own time horizon;
+ * outside `coverage` (and always when `coverage` is null) the tap stays
+ * dead rather than inventing an answer.
  */
 export function inspectRainCell(
   grid: RainGrid,
@@ -63,9 +86,19 @@ export function inspectRainCell(
   activeStep: number,
   lang: 'en' | 'tc',
   now: number = Date.now(),
+  coverage: RainCoverageBox | null = null,
 ): RainCellInspection | null {
-  const sampled = sampleRainGridAt(grid, lat, lon);
-  if (!sampled) return null;
+  let sampled = sampleRainGridAt(grid, lat, lon);
+  if (!sampled) {
+    const inCoverage =
+      coverage !== null &&
+      lat >= coverage.minLat && lat <= coverage.maxLat &&
+      lon >= coverage.minLon && lon <= coverage.maxLon;
+    if (!inCoverage) return null;
+    // Dry-by-publication: zeros across every step. computeRainStart below
+    // turns this into the no-rain verdict with the grid's time horizon.
+    sampled = new Float32Array(grid.stepCount);
+  }
 
   const step = Math.max(0, Math.min(activeStep, grid.stepCount - 1));
 

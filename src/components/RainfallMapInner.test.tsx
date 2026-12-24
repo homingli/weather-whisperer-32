@@ -49,6 +49,18 @@ vi.mock('./MapLibreMap', () => ({
         data-testid="map-tap-far"
         onClick={(e) => {
           e.stopPropagation();
+          // Vancouver — outside the PRD coverage box entirely, so no honest
+          // cell exists to describe and the chip must stay closed.
+          onMapClick?.(-123.12, 49.28);
+        }}
+      />
+      <button
+        type="button"
+        data-testid="map-tap-dry-prd"
+        onClick={(e) => {
+          e.stopPropagation();
+          // (113.5, 22.9): misses the wet lattice on both axes but sits
+          // inside the published PRD box — HKO-published dry.
           onMapClick?.(113.5, 22.9);
         }}
       />
@@ -573,6 +585,38 @@ describe('RainfallMapInner crop-first slide', () => {
     expect(queryByText('Failed to load data')).not.toBeInTheDocument();
   });
 
+  it('dry-day crop: the auto-inspected user cell misses the wet lattice yet answers no-rain', async () => {
+    // The real dry-day payload: every wet cell sits far from the user (here:
+    // one cell near Zhaoqing), so the user's own lattice lookup fails on
+    // both axes. The crop's coverage box (user ± NOWCAST_CROP_SPAN_DEG)
+    // still contains the user, so the readout must open with the honest
+    // 0.0 mm/h + "No rain in the next 1 h" answer instead of not rendering.
+    const update = hkoStamp(Date.now());
+    fetchMock = vi.fn(async (url: string | URL) => {
+      if (String(url).includes('mode=full')) {
+        throw new Error('crop must not upgrade when it serves a valid grid');
+      }
+      return new Response(
+        [
+          HEADER,
+          `${update},${hkoStamp(Date.now() + 90 * 60_000)},22.900,113.500,1.00`,
+        ].join('\n'),
+        { status: 200, headers: { 'Content-Type': 'text/csv' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getByTestId } = renderCropFirst(new QueryClient());
+    // Auto-inspect opens on the user cell the moment the grid lands; the
+    // lattice-miss fallback keeps it alive.
+    await vi.waitFor(() => {
+      expect(getByTestId('rain-inspect')).toBeInTheDocument();
+    });
+    expect(getByTestId('rain-inspect')).toHaveTextContent('Kwun Tong');
+    expect(getByTestId('rain-inspect')).toHaveTextContent('0.0 mm/h');
+    expect(getByTestId('rain-inspect')).toHaveTextContent('No rain in the next 1 h');
+  });
+
   it('double failure (crop 502 + full 502) → overlay retry re-arms BOTH queries', async () => {
     const serverDown = () =>
       new Response(JSON.stringify({ error: 'upstream_error' }), {
@@ -817,16 +861,37 @@ describe('RainfallMapInner tap-to-inspect', () => {
     expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
   });
 
-  it('tap outside the grid domain opens nothing', async () => {
+  it('tap outside the coverage box opens nothing', async () => {
     serve(tapFixtureCsv());
     const { getByTestId, queryByTestId } = renderMap(new QueryClient());
 
     await vi.waitFor(() => {
       expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
     });
-    // Far PRD tap: no honest cell to describe → no chip.
+    // Vancouver tap: outside the PRD coverage box → no honest cell → no chip.
     fireEvent.click(getByTestId('map-tap-far'));
     expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+  });
+
+  it('dry-day lattice miss inside the PRD box answers no-rain (full pane)', async () => {
+    // A ≥ 1 h horizon so the no-rain verdict survives the sub-hour rule
+    // (tapFixtureCsv's 40-min horizon deliberately sheds it).
+    const update = hkoStamp(Date.now());
+    serve([
+      HEADER,
+      `${update},${hkoStamp(Date.now() + 90 * 60_000)},22.300,114.200,1.50`,
+    ].join('\n'));
+    const { getByTestId } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    // (113.5, 22.9) misses the wet lattice on both axes but sits inside the
+    // published PRD box — HKO-published dry, not a gap: the chip must open
+    // with the honest zero-rain answer (no district name — far from HK).
+    fireEvent.click(getByTestId('map-tap-dry-prd'));
+    expect(getByTestId('rain-inspect')).toHaveTextContent('0.0 mm/h');
+    expect(getByTestId('rain-inspect')).toHaveTextContent('No rain in the next 1 h');
   });
 
   it('rate follows the painted step while the verdict stays anchored to now', async () => {
