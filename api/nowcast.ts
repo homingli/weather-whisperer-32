@@ -9,9 +9,9 @@
  * zero rows on a dry day) — acceptable for the opt-in rain map, far too heavy
  * to auto-load per session for the rain-start banner. The crop mode fetches
  * the source file from HKO and returns only the cells within CROP_SPAN_DEG of
- * the requested point (a ~11 km square ≈ 11×10 cells; zero-value rows are
- * dropped) — a few KB, so the banner can upgrade to district accuracy for
- * every in-region session.
+ * the requested point (a 0.2° square ≈ 22 km across, ~11×10 cells;
+ * zero-value rows are dropped) — a few KB, so the banner can upgrade to
+ * district accuracy for every in-region session.
  *
  * A fully-dry crop is a VALID outcome (HKO publishes the full grid and it is
  * genuinely dry here), not an error: the response is a header-only CSV. The
@@ -207,15 +207,22 @@ function rainRowFilterStream(): TransformStream<Uint8Array, Uint8Array> {
  * Half-width of the crop box in degrees, exported only so the drift-guard
  * test can pin it to the client's NOWCAST_CROP_SPAN_DEG (see the file doc
  * comment for why this is a literal instead of an import). HKO cell spacing
- * is ~0.018° lat / ~0.0195° lon, so ±0.1° ≈ ±5 cells each way ≈ an 11 km
- * square centered on the requested point.
+ * is ~0.018° lat / ~0.0195° lon, so ±0.1° ≈ ±5 cells each way — a 0.2°
+ * square ≈ 22 km across, centered on the requested point.
  */
 export const CROP_SPAN_DEG = 0.1;
 
-/** Upstream budget for the HKO fetch. The client's own budget is 10 s
+/** Upstream budget for the HKO fetch. The client's own budget is 16 s
  *  (LOCAL_NOWCAST_TIMEOUT_MS) — deliberately larger, so a cold fetch where
- *  the function spends its full budget on HKO still completes client-side. */
-const UPSTREAM_TIMEOUT_MS = 8000;
+ *  the function spends its full budget on HKO still completes client-side.
+ *  15 s (not the old 8 s) because the HKO→Vercel pipe is bimodal: measured
+ *  2026-12-25, it alternates between ~8 MB/s and a throttled ~250 KB/s
+ *  (2.7 MB ≈ 11 s at the throttled rate), so an 8 s crop budget turned every
+ *  CDN-cold call that landed in a slow window into a 502 (the map recovered
+ *  via the full-mode auto-upgrade, but the banner's first fetch failed).
+ *  vercel.json pins maxDuration: 30 above this so the platform cap never
+ *  truncates the window. */
+const UPSTREAM_TIMEOUT_MS = 15000;
 
 /** Generous domain check (the grid spans roughly the Pearl River Delta);
  *  the client gates on isInRainfallRegion before calling. */
