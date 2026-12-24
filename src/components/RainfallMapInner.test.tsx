@@ -21,6 +21,7 @@
 // outside any fixture grid's domain.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LanguageProvider } from '@/contexts/LanguageProvider';
 import { ThemeProvider } from '@/contexts/ThemeProvider';
@@ -35,15 +36,32 @@ vi.mock('./MapLibreMap', () => ({
   MapLibreMap: ({
     rainfall,
     onMapClick,
+    inspectMarker,
+    inspectCallout,
   }: {
     rainfall?: { features?: unknown[] };
     onMapClick?: (lng: number, lat: number) => void;
+    inspectMarker?: [number, number];
+    inspectCallout?: ReactNode;
   }) => (
     <div
       data-testid="maplibre-stub"
       data-rainfall-count={rainfall?.features?.length ?? -1}
       onClick={() => onMapClick?.(114.2, 22.3)}
     >
+      {/* The tap-to-inspect position indicator: present only while an
+          inspection with an honest readout is open, [lng, lat] ordered
+          exactly as the real MapLibreMap receives it. */}
+      {inspectMarker && (
+        <span
+          data-testid="inspect-marker"
+          data-lat={inspectMarker[1]}
+          data-lng={inspectMarker[0]}
+        />
+      )}
+      {/* Mirror of MapLibreMap's native click-stopper on the popup content:
+          a tap on the readout must not land on the map as a new inspect. */}
+      <div onClick={(e) => e.stopPropagation()}>{inspectCallout}</div>
       <button
         type="button"
         data-testid="map-tap-far"
@@ -816,6 +834,9 @@ describe('RainfallMapInner tap-to-inspect', () => {
     await vi.waitFor(() => {
       expect(getByTestId('rain-inspect')).toHaveTextContent('Kwun Tong');
     });
+    // The on-map indicator sits on the user's own cell from the start.
+    expect(getByTestId('inspect-marker')).toHaveAttribute('data-lat', '22.3');
+    expect(getByTestId('inspect-marker')).toHaveAttribute('data-lng', '114.2');
     // Half-hourly 1.5 mm reads as 3.0 mm/h, and the straddling wet window
     // means the pane opens with a verdict, not just a rate.
     expect(getByTestId('rain-inspect')).toHaveTextContent('3.0 mm/h');
@@ -856,9 +877,34 @@ describe('RainfallMapInner tap-to-inspect', () => {
     expect(chip).toHaveTextContent('Kwun Tong');
     expect(chip).toHaveTextContent('3.0 mm/h');
     expect(chip).toHaveTextContent('Raining now');
+    // The readout travels with an on-map marker at the tapped point.
+    expect(getByTestId('inspect-marker')).toHaveAttribute('data-lat', '22.3');
+    expect(getByTestId('inspect-marker')).toHaveAttribute('data-lng', '114.2');
 
     fireEvent.click(getByRole('button', { name: 'Close rainfall readout' }));
     expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+    // Dismissing the readout dismisses the indicator too — no orphaned dot.
+    expect(queryByTestId('inspect-marker')).not.toBeInTheDocument();
+  });
+
+  it('a new tap re-anchors the single indicator — the old one disappears', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, getAllByTestId } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    fireEvent.click(getByTestId('maplibre-stub')); // (114.2, 22.3)
+    expect(getByTestId('inspect-marker')).toHaveAttribute('data-lat', '22.3');
+
+    // Second tap: exactly ONE indicator, at the NEW point — the readout
+    // follows it (the dry-PRD cell answers 0.0 mm/h with no district).
+    fireEvent.click(getByTestId('map-tap-dry-prd')); // (113.5, 22.9)
+    const markers = getAllByTestId('inspect-marker');
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toHaveAttribute('data-lat', '22.9');
+    expect(markers[0]).toHaveAttribute('data-lng', '113.5');
+    expect(getByTestId('rain-inspect')).toHaveTextContent('0.0 mm/h');
   });
 
   it('tap outside the coverage box opens nothing', async () => {
@@ -868,9 +914,11 @@ describe('RainfallMapInner tap-to-inspect', () => {
     await vi.waitFor(() => {
       expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
     });
-    // Vancouver tap: outside the PRD coverage box → no honest cell → no chip.
+    // Vancouver tap: outside the PRD coverage box → no honest cell → no chip,
+    // and no floating marker either — a dead tap shows nothing at all.
     fireEvent.click(getByTestId('map-tap-far'));
     expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+    expect(queryByTestId('inspect-marker')).not.toBeInTheDocument();
   });
 
   it('dry-day lattice miss inside the PRD box answers no-rain (full pane)', async () => {
