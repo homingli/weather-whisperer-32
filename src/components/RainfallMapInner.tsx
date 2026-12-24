@@ -87,8 +87,9 @@ const NOWCAST_QUERY_KEY = ['hkoGriddedRainfallNowcast'] as const;
 /** Bounds of the crop box around a location, used when the crop grid is
  *  null (fully dry district) and for the tap-to-inspect coverage box: the
  *  viewport/readout must treat exactly the square the server crops
- *  (NOWCAST_CROP_SPAN_DEG, shared with api/nowcast.ts) as authoritative,
- *  instead of zooming to the whole PRD as if something were there to see. */
+ *  (NOWCAST_CROP_SPAN_DEG, drift-guard-pinned to api/nowcast.ts's
+ *  CROP_SPAN_DEG) as authoritative, instead of zooming to the whole PRD as
+ *  if something were there to see. */
 function cropBoxBounds(loc: UserLocation) {
   return {
     minLat: loc.latitude - NOWCAST_CROP_SPAN_DEG,
@@ -689,20 +690,18 @@ export default function RainfallMapInner({
       return;
     }
 
-    if (!viewportInit.current || userChanged) {
-      if (userLocation) {
+    // Full pane: never auto-fit on load. The map's default camera is already
+    // the HK view at the working zoom (MapLibreMap center/zoom props), and
+    // fitting activeBounds — the whole PRD domain here — yanked the user out
+    // to the region-wide view on every open (the "auto zoom out on load"
+    // report). The grid paints wherever the user is looking; panning is the
+    // way to see the rest. Only a fresh/changed user location moves the
+    // camera, and that is a pan to the working zoom, not a zoom-out.
+    if (userChanged && userLocation) {
       map.setCenter([userLocation.longitude, userLocation.latitude]);
       map.setZoom(12);
-        prevUserLoc.current = locKey;
-        viewportInit.current = true;
-      } else if (activeBounds) {
-        // Desktop: activeBounds === dataBounds (no crop-first framing).
-        map.fitBounds([[activeBounds.minLon, activeBounds.minLat], [activeBounds.maxLon, activeBounds.maxLat]], { padding: 50 });
-        viewportInit.current = true;
-      } else {
-        map.fitBounds([[PRD_BOUNDS.minLon, PRD_BOUNDS.minLat], [PRD_BOUNDS.maxLon, PRD_BOUNDS.maxLat]], { padding: 50 });
-        viewportInit.current = true;
-      }
+      prevUserLoc.current = locKey;
+      viewportInit.current = true;
     }
     // mapRef is a stable ref object from useMapLockRef — listed for the
     // exhaustive-deps check, never changes identity.

@@ -1,5 +1,10 @@
 {
   "ignoreCommand": "git diff HEAD^ HEAD --quiet -- . ':(exclude)**/*.md'",
+  "functions": {
+    "api/nowcast.ts": {
+      "maxDuration": 30
+    }
+  },
   "rewrites": [
     { "source": "/hko-data/:path*", "destination": "https://data.weather.gov.hk/weatherAPI/hko_data/:path*" },
     { "source": "/aqhi-rss/:file", "destination": "https://www.aqhi.gov.hk/epd/ddata/html/out/:file" },
