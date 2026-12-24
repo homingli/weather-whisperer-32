@@ -542,7 +542,14 @@ export default function RainfallMapInner({
   // and the scope chip above it stays as the documented escape hatch back to
   // the working region view.
   const activeSourceError = onScreenIsCrop ? !!cropQuery.error : !!fullError;
-  const blockingError = !activeResult && activeSourceError;
+  // While the crop-failure auto-upgrade download is in flight the pane is
+  // LOADING, not failed — blockingLoad's spinner owns it. The overlay must
+  // not render beneath that spinner: its "failed / retry" copy contradicts
+  // the download in progress and, through the spinner's translucent veil,
+  // reads as a dead end. If the download fails too, fullIsLoading drops and
+  // the overlay returns with a retry that re-arms both queries (below).
+  const upgradeDownloadInFlight = cropUnavailable && fullIsLoading;
+  const blockingError = !activeResult && activeSourceError && !upgradeDownloadInFlight;
   const staleError = !!activeResult && activeSourceError;
   const activeIsFetching = onScreenIsCrop ? cropQuery.isFetching : fullIsFetching;
   // Retry for the overlay/pill: follows the on-screen source — but when the
