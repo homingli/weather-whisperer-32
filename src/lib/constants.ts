@@ -91,6 +91,14 @@ export const LAST_KNOWN_SCHEMA_VERSION = 2 as const;
  *  CSV re-parse. v2 entries drop on read and re-fetch from the network. */
 export const NOWCAST_CACHE_SCHEMA_VERSION = 3 as const;
 
+/** Half-width of the HKO nearby (crop) nowcast box, in degrees. HKO cell
+ *  spacing is ~0.018° lat / ~0.0195° lon, so ±0.1° ≈ ±5 cells each way ≈ an
+ *  11 km square centered on the requested point — "neighborhood" at HKO's
+ *  nowcast resolution without sampling single-cell noise. Lives here (not in
+ *  api/nowcast.ts) because both the serverless cropper AND the client-side
+ *  tap-to-inspect coverage box derive from it: one definition, no drift. */
+export const NOWCAST_CROP_SPAN_DEG = 0.1;
+
 // ---------------------------------------------------------------------------
 // MSC (Meteorological Service of Canada) nowcast — GeoMet WMS
 // ---------------------------------------------------------------------------

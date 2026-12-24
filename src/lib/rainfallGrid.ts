@@ -20,9 +20,13 @@
 /**
  * Snap radius (in degrees) when matching an incoming (lat, lon) to a stored
  * row/col. HKO publishes cell centers to 3 decimals (~111 m), so 0.5× the
- * typical cell spacing (~0.009) is a generous match window.
+ * typical cell spacing (~0.009) is a generous match window. Exported so the
+ * tap-to-inspect path can reuse it as a HARD snap cap: the wet lattice's own
+ * first-gap spacing (see nearestIndexWithinDomain) can inflate the tolerance
+ * to ~0.3° on a sparse dry-day grid, which would let a tap ~30 km from a
+ * lone rain patch claim that patch's rate as its own.
  */
-const SNAP_RADIUS_DEG = 0.01;
+export const SNAP_RADIUS_DEG = 0.01;
 
 export interface RainGrid {
   /** Number of rows (lat bands). */
@@ -149,10 +153,22 @@ export function hkoStepEndToEpoch(raw: string): number | null {
  * Returns null when the point falls outside the domain (beyond half a
  * boundary cell). Used by the rain-start merge to extract the
  * district-accurate 0–2 h series for the selected location.
+ *
+ * `maxSnapDeg` optionally CAPS the snap tolerance: nearestIndexWithinDomain
+ * derives its tolerance from the lattice's own first-gap spacing, which on
+ * a sparse (dry-day) wet-only grid can balloon to ~0.3° and make a tap tens
+ * of km away "snap" to a far rain patch. Callers whose honesty depends on
+ * the miss/hit boundary (tap-to-inspect) pass SNAP_RADIUS_DEG; the
+ * rain-start merge keeps the legacy uncapped behavior.
  */
-export function sampleRainGridAt(grid: RainGrid, lat: number, lon: number): Float32Array | null {
-  const rowIdx = nearestIndexWithinDomain(grid.cellLats, lat);
-  const colIdx = nearestIndexWithinDomain(grid.cellLons, lon);
+export function sampleRainGridAt(
+  grid: RainGrid,
+  lat: number,
+  lon: number,
+  maxSnapDeg?: number,
+): Float32Array | null {
+  const rowIdx = nearestIndexWithinDomain(grid.cellLats, lat, maxSnapDeg);
+  const colIdx = nearestIndexWithinDomain(grid.cellLons, lon, maxSnapDeg);
   if (rowIdx < 0 || colIdx < 0) return null;
   const { rows, cols, stepCount, values } = grid;
   const out = new Float32Array(stepCount);
@@ -166,9 +182,10 @@ export function sampleRainGridAt(grid: RainGrid, lat: number, lon: number): Floa
  * Binary-search nearest index in a sorted array, accepting points up to half
  * a boundary cell outside the observed domain (so a location one street past
  * the outermost cell center still resolves). Returns -1 when clearly outside,
- * e.g. a Vancouver coordinate against the PRD grid.
+ * e.g. a Vancouver coordinate against the PRD grid. `maxSnapDeg` caps the
+ * tolerance from above (see sampleRainGridAt).
  */
-function nearestIndexWithinDomain(arr: Float64Array, target: number): number {
+function nearestIndexWithinDomain(arr: Float64Array, target: number, maxSnapDeg?: number): number {
   const n = arr.length;
   if (n === 0) return -1;
   let lo = 0;
@@ -180,7 +197,7 @@ function nearestIndexWithinDomain(arr: Float64Array, target: number): number {
   }
   const best = lo > 0 && Math.abs(arr[lo - 1] - target) <= Math.abs(arr[lo] - target) ? lo - 1 : lo;
   const spacing = n >= 2 ? Math.abs(arr[1] - arr[0]) : SNAP_RADIUS_DEG * 2;
-  const tolerance = Math.max(spacing / 2, SNAP_RADIUS_DEG);
+  const tolerance = Math.min(Math.max(spacing / 2, SNAP_RADIUS_DEG), maxSnapDeg ?? Infinity);
   return Math.abs(arr[best] - target) <= tolerance ? best : -1;
 }
 

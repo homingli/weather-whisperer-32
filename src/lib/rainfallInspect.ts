@@ -8,7 +8,7 @@
 // people ask "how heavy is the rain" in mm/h — the readout converts by ×2
 // so the chip speaks intensity, not accumulation.
 
-import { type RainGrid, hkoStepEndToEpoch, sampleRainGridAt } from './rainfallGrid';
+import { type RainGrid, SNAP_RADIUS_DEG, hkoStepEndToEpoch, sampleRainGridAt } from './rainfallGrid';
 import { computeRainStart, HKO_STEP_MIN, type RainStartStatus, type RainStep } from './rain-start';
 import { findNearestDistrict } from './hko-stations';
 
@@ -52,9 +52,46 @@ export interface RainCellInspection {
 }
 
 /**
+ * The nowcast box the CURRENT pane's payload covers. NOT the wet-cell
+ * lattice: the wire payload carries only rain rows (the cropper and the
+ * full-mode proxy both drop zeros), so on a dry day the lattice shrinks to
+ * wherever rain already falls while the product still authoritatively
+ * covers its whole box. The caller derives it from what is on screen —
+ * crop pane: user location ± NOWCAST_CROP_SPAN_DEG (the same square
+ * api/nowcast.ts crops); full pane: PRD_BOUNDS.
+ *
+ * Known sub-cell edge (accepted): the server keeps crop cells whose CENTERS
+ * are within ±NOWCAST_CROP_SPAN_DEG, while the box claims the full square —
+ * a rim tap whose true nearest cell center sits just outside the crop reads
+ * 0.0 dry here while the full grid may have rain in that cell ~1 km away.
+ * Sub-cell at HKO resolution; not worth a second fetch for a readout.
+ */
+export interface RainCoverageBox {
+  minLat: number;
+  maxLat: number;
+  minLon: number;
+  maxLon: number;
+}
+
+/**
  * Inspect the grid cell nearest to (lat, lon) for the tap-to-inspect
- * readout. Returns null when the point falls outside the nowcast domain
- * (beyond half a boundary cell) — there is no honest cell to describe.
+ * readout. Returns null when the point falls outside the nowcast domain —
+ * there is no honest cell to describe.
+ *
+ * Domain rule, in order: a wet-lattice hit samples the real cell; a
+ * lattice MISS inside `coverage` still answers — the missing lattice rows
+ * are HKO-published zeros (dry), not gaps, so the honest readout is
+ * 0.0 mm/h plus the no-rain verdict over the grid's own time horizon;
+ * outside `coverage` (and always when `coverage` is null) the tap stays
+ * dead rather than inventing an answer.
+ *
+ * The hit/miss boundary is honest, not lattice-flattered: the snap is
+ * capped at SNAP_RADIUS_DEG (~half a real cell), so a tap far from every
+ * wet cell misses and falls through to the coverage fallback instead of
+ * claiming a far rain patch's rate. (nearestIndexWithinDomain's default
+ * tolerance derives from the sparse wet lattice's own spacing and can
+ * balloon on dry days — the rain-start merge keeps that legacy behavior,
+ * this path must not.)
  */
 export function inspectRainCell(
   grid: RainGrid,
@@ -63,9 +100,19 @@ export function inspectRainCell(
   activeStep: number,
   lang: 'en' | 'tc',
   now: number = Date.now(),
+  coverage: RainCoverageBox | null = null,
 ): RainCellInspection | null {
-  const sampled = sampleRainGridAt(grid, lat, lon);
-  if (!sampled) return null;
+  let sampled = sampleRainGridAt(grid, lat, lon, SNAP_RADIUS_DEG);
+  if (!sampled) {
+    const inCoverage =
+      coverage !== null &&
+      lat >= coverage.minLat && lat <= coverage.maxLat &&
+      lon >= coverage.minLon && lon <= coverage.maxLon;
+    if (!inCoverage) return null;
+    // Dry-by-publication: zeros across every step. computeRainStart below
+    // turns this into the no-rain verdict with the grid's time horizon.
+    sampled = new Float32Array(grid.stepCount);
+  }
 
   const step = Math.max(0, Math.min(activeStep, grid.stepCount - 1));
 
