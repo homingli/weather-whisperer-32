@@ -526,7 +526,21 @@ export default function RainfallMapInner({
     () => grid ? rainfallGridToGeoJson(grid, activeStepIndex) : undefined,
     [grid, activeStepIndex],
   );
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+
+  // Tap-to-inspect readout, computed here (not in the chip) because the SAME
+  // object gates the on-map indicator: a tap with no honest cell to describe
+  // shows nothing at all, as before. "Now" comes from useMinuteTick (the
+  // render-safe wall clock) so the "in ~N min" phrasing stays honest without
+  // a Date.now() call in a render body; the rate follows the ACTIVE timeline
+  // step — the one the map is painting — while the verdict is always anchored
+  // to now, independent of scrubbing.
+  const now = useMinuteTick();
+  const inspection = useMemo<RainCellInspection | null>(
+    () => (inspectPoint && grid ? inspectRainCell(grid, inspectPoint.lat, inspectPoint.lon, activeStepIndex, language, now, inspectCoverage) : null),
+    [inspectPoint, grid, activeStepIndex, language, now, inspectCoverage],
+  );
+  const inspectAnchor = inspectPoint && inspection ? inspectPoint : null;
 
   // Blocking load: nothing renderable yet AND the source we are waiting on is
   // still loading — the full-screen spinner/progress state. Crop-first with
@@ -850,6 +864,12 @@ export default function RainfallMapInner({
           interactive={!!activeResult && !blockingLoad}
           ariaLabel={t('nowcast.mapLabel')}
           marker={userLocation ? [userLocation.longitude, userLocation.latitude] : undefined}
+          inspectMarker={inspectAnchor ? [inspectAnchor.lon, inspectAnchor.lat] : undefined}
+          inspectCallout={
+            inspectAnchor && inspection ? (
+              <RainInspectCallout inspection={inspection} onClose={closeInspect} />
+            ) : null
+          }
           rainfall={rainfallGeoJson}
           onMap={handleMapRef}
           onMapClick={handleMapClick}
@@ -862,19 +882,13 @@ export default function RainfallMapInner({
           />
         )}
 
-        {/* Bottom-left stack: tap-to-inspect readout + no-rain status + the
-            scope toggle. The container owns the absolute placement the
-            no-rain chip used to carry, so a dry district crop shows the
-            verdict and the whole-region escape hatch stacked instead of
-            fighting for the same corner. */}
+        {/* Bottom-left stack: no-rain status + the scope toggle. The
+            tap-to-inspect readout used to share this corner; it now floats
+            above its on-map marker (MapLibreMap's inspect popup), leaving the
+            corner to the two chips. The container owns the absolute placement
+            so a dry district crop shows the verdict and the whole-region
+            escape hatch stacked instead of fighting for the same corner. */}
         <div className="absolute bottom-4 left-4 z-400 flex flex-col items-start gap-2">
-          <RainInspectCallout
-            point={inspectPoint}
-            grid={grid}
-            activeStepIndex={activeStepIndex}
-            coverage={inspectCoverage}
-            onClose={closeInspect}
-          />
 
           {/* No-rain chip: valid data arrived but nothing is drawn — either
               the payload is dry (grid null) or every cell in the active step
@@ -944,34 +958,20 @@ function MapScopeToggle({ showFull, onToggle }: { showFull: boolean; onToggle: (
  * line of "district · rate · verdict", opened by tapping the map and
  * auto-opened on the user's own cell when the first grid lands.
  *
- * "Now" comes from useMinuteTick (the render-safe wall clock) so the
- * "in ~N min" phrasing stays honest without a Date.now() call in a render
- * body; the rate follows the ACTIVE timeline step — the one the map is
- * painting — while the verdict is always anchored to now, independent of
- * scrubbing. The visible text is deliberately NOT a live region (a
+ * Placement: this chip is the CONTENT of the MapLibre popup anchored above
+ * the inspect dot (MapLibreMap's inspectMarker/inspectCallout pair) — it
+ * travels with the tapped position, and a new tap re-anchors it. The
+ * inspection itself is computed in RainfallMapInner so the same object
+ * gates the marker. The visible text is deliberately NOT a live region (a
  * minute-by-minute countdown would re-announce forever); a sr-only
  * role="status" twin carries only verdict-stable content, mirroring
- * RainStartStrip. Styling matches the map's other bottom-left chips.
+ * RainStartStrip.
  */
-function RainInspectCallout({ point, grid, activeStepIndex, coverage, onClose }: {
-  point: { lat: number; lon: number } | null;
-  grid: RainGrid | null;
-  activeStepIndex: number;
-  /** The on-screen pane's coverage box (crop square or PRD bounds); turns
-   *  in-box wet-lattice misses into the honest no-rain answer instead of a
-   *  silent dead tap. */
-  coverage: RainCoverageBox | null;
+function RainInspectCallout({ inspection, onClose }: {
+  inspection: RainCellInspection;
   onClose: () => void;
 }) {
-  const { t, language } = useLanguage();
-  const now = useMinuteTick();
-
-  const inspection = useMemo<RainCellInspection | null>(
-    () => (point && grid ? inspectRainCell(grid, point.lat, point.lon, activeStepIndex, language, now, coverage) : null),
-    [point, grid, activeStepIndex, language, now, coverage],
-  );
-
-  if (!point || !inspection) return null;
+  const { t } = useLanguage();
 
   const { district, rateMmPerHour, verdict } = inspection;
   const rate = formatString(t('nowcast.inspectRate'), rateMmPerHour.toFixed(1));
@@ -996,26 +996,30 @@ function RainInspectCallout({ point, grid, activeStepIndex, coverage, onClose }:
     srStatus = '';
   }
 
-  const segments = [district, rate, verdictText].filter((s): s is string => !!s);
   const srText = [district, rate, srStatus].filter(Boolean).join(', ');
 
   return (
     <div
       data-testid="rain-inspect"
-      className="flex max-w-[min(90%,320px)] items-center gap-1.5 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs"
+      className="flex items-center gap-1.5 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs"
     >
       {verdict?.status === 'raining-now' ? (
         <Umbrella className="w-3.5 h-3.5 shrink-0 text-weather-rain" aria-hidden="true" />
       ) : (
         <CloudRain className="w-3.5 h-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       )}
-      <span className="truncate text-foreground/90">
-        {segments.map((segment, i) => (
-          <span key={segment} className={i === 0 && district ? 'font-semibold' : undefined}>
-            {i > 0 && <span className="text-muted-foreground/60"> · </span>}
-            {segment}
-          </span>
-        ))}
+      {/* Two stacked lines that answer the two questions in order — "where /
+          how heavy" on line one, "when" on line two — instead of one run-on
+          strip that mid-word-wraps wherever the 320px bubble happens to cut.
+          min-w-0 lets this middle flex child shrink; line one is nowrap (a
+          district · rate pair never wraps), the verdict line may wrap. */}
+      <span className="min-w-0 leading-snug text-foreground/90">
+        <span className="block whitespace-nowrap">
+          {district && <span className="font-semibold">{district}</span>}
+          {district && <span className="text-muted-foreground/60"> · </span>}
+          {rate}
+        </span>
+        {verdictText && <span className="block">{verdictText}</span>}
       </span>
       <button
         type="button"
