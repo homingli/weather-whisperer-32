@@ -35,6 +35,23 @@
         "static-components": "off",
         "react/only-export-components": "off"
       }
+    },
+    {
+      "files": ["api/*.ts"],
+      "excludeFiles": ["**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../src", "../src/**"],
+                "message": "api/ serverless functions must stay self-contained: the deployed @vercel/node bundle dies at module load on cross-tree imports (the 2026-12-25 staging 500s, PR #194). Share values via a local literal + a drift-guard test in the api/*.test.ts instead."
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "rules": {

@@ -62,9 +62,18 @@
  * NOT a CORS-safelisted response header — without Access-Control-Expose-
  * Headers the native build (cross-origin via VITE_API_BASE) could never read
  * it, the probe would always report null, and every refetch would download.
+ *
+ * SELF-CONTAINED ON PURPOSE: this file must not import from ../src (or
+ * anywhere outside api/). The 2026-12-25 staging 500s were exactly that —
+ * the deployed @vercel/node bundle failed on a cross-tree import of
+ * ../src/lib/constants, killing EVERY invocation at module load (raw 500s,
+ * never the 502 contract) while the identical self-contained production
+ * deployment served 200s. Locally tsx/vitest resolve the path fine, so only
+ * the deployed bundle exposes it. The crop half-width therefore stays a
+ * literal here, and the client's NOWCAST_CROP_SPAN_DEG is pinned to it by
+ * api/nowcast.test.ts (drift fails CI instead of silently splitting the
+ * crop box from the client's coverage box).
  */
-
-import { NOWCAST_CROP_SPAN_DEG } from '../src/lib/constants';
 
 const HKO_NOWCAST_CSV_URL =
   'https://data.weather.gov.hk/weatherAPI/hko_data/F3/Gridded_rainfall_nowcast.csv';
@@ -195,13 +204,13 @@ function rainRowFilterStream(): TransformStream<Uint8Array, Uint8Array> {
 }
 
 /**
- * Half-width of the crop box in degrees. Defined in src/lib/constants.ts
- * (NOWCAST_CROP_SPAN_DEG) and re-exported under the local name: the
- * client-side tap-to-inspect coverage box derives from the same value, so
- * the crop the server cuts and the box the client treats as covered can
- * never drift apart.
+ * Half-width of the crop box in degrees, exported only so the drift-guard
+ * test can pin it to the client's NOWCAST_CROP_SPAN_DEG (see the file doc
+ * comment for why this is a literal instead of an import). HKO cell spacing
+ * is ~0.018° lat / ~0.0195° lon, so ±0.1° ≈ ±5 cells each way ≈ an 11 km
+ * square centered on the requested point.
  */
-const CROP_SPAN_DEG = NOWCAST_CROP_SPAN_DEG;
+export const CROP_SPAN_DEG = 0.1;
 
 /** Upstream budget for the HKO fetch. The client's own budget is 10 s
  *  (LOCAL_NOWCAST_TIMEOUT_MS) — deliberately larger, so a cold fetch where
