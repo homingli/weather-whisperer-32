@@ -170,4 +170,29 @@ describe('inspectRainCell', () => {
     expect(inspect).not.toBeNull();
     expect(inspect?.district).toBeNull();
   });
+
+  it('sparse-lattice snap is capped: a tap 0.05° from a lone wet row misses', () => {
+    // Two wet rows 0.6° apart → legacy spacing-derived tolerance would be
+    // 0.3°, letting a tap 0.05° (~5.5 km) from the southern row claim that
+    // row's 6.0 mm/h. The SNAP_RADIUS_DEG cap forces a miss; inside the
+    // coverage box the honest answer is the dry fallback. Steps: southern
+    // row straddles NOW (raining-now), northern row ends 16:30 so the
+    // fallback's zero-series horizon clears the 60-min sub-hour floor.
+    const sparseGrid = gridFrom([
+      { endTime: '202609171530', lat: 22.0, lon: 114.2, value: 3.0 },
+      { endTime: '202609171630', lat: 22.6, lon: 114.2, value: 1.0 },
+    ]);
+    const box = { minLat: 21.9, maxLat: 22.7, minLon: 114.1, maxLon: 114.3 };
+
+    const nearMiss = inspectRainCell(sparseGrid, 22.05, 114.2, 0, 'en', NOW, box);
+    expect(nearMiss?.rateMmPerHour).toBe(0);
+    expect(nearMiss?.verdict?.status).toBe('no-rain');
+    // Last step ends 16:30; now 15:20 → 70 min → floored to 1 h.
+    expect(nearMiss?.verdict?.horizonHours).toBe(1);
+
+    // The exact cell still hits and keeps its real rate.
+    const exact = inspectRainCell(sparseGrid, 22.0, 114.2, 0, 'en', NOW, box);
+    expect(exact?.rateMmPerHour).toBeCloseTo(6.0);
+    expect(exact?.verdict?.status).toBe('raining-now');
+  });
 });

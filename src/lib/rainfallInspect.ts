@@ -8,7 +8,7 @@
 // people ask "how heavy is the rain" in mm/h — the readout converts by ×2
 // so the chip speaks intensity, not accumulation.
 
-import { type RainGrid, hkoStepEndToEpoch, sampleRainGridAt } from './rainfallGrid';
+import { type RainGrid, SNAP_RADIUS_DEG, hkoStepEndToEpoch, sampleRainGridAt } from './rainfallGrid';
 import { computeRainStart, HKO_STEP_MIN, type RainStartStatus, type RainStep } from './rain-start';
 import { findNearestDistrict } from './hko-stations';
 
@@ -59,6 +59,12 @@ export interface RainCellInspection {
  * covers its whole box. The caller derives it from what is on screen —
  * crop pane: user location ± NOWCAST_CROP_SPAN_DEG (the same square
  * api/nowcast.ts crops); full pane: PRD_BOUNDS.
+ *
+ * Known sub-cell edge (accepted): the server keeps crop cells whose CENTERS
+ * are within ±NOWCAST_CROP_SPAN_DEG, while the box claims the full square —
+ * a rim tap whose true nearest cell center sits just outside the crop reads
+ * 0.0 dry here while the full grid may have rain in that cell ~1 km away.
+ * Sub-cell at HKO resolution; not worth a second fetch for a readout.
  */
 export interface RainCoverageBox {
   minLat: number;
@@ -78,6 +84,14 @@ export interface RainCoverageBox {
  * 0.0 mm/h plus the no-rain verdict over the grid's own time horizon;
  * outside `coverage` (and always when `coverage` is null) the tap stays
  * dead rather than inventing an answer.
+ *
+ * The hit/miss boundary is honest, not lattice-flattered: the snap is
+ * capped at SNAP_RADIUS_DEG (~half a real cell), so a tap far from every
+ * wet cell misses and falls through to the coverage fallback instead of
+ * claiming a far rain patch's rate. (nearestIndexWithinDomain's default
+ * tolerance derives from the sparse wet lattice's own spacing and can
+ * balloon on dry days — the rain-start merge keeps that legacy behavior,
+ * this path must not.)
  */
 export function inspectRainCell(
   grid: RainGrid,
@@ -88,7 +102,7 @@ export function inspectRainCell(
   now: number = Date.now(),
   coverage: RainCoverageBox | null = null,
 ): RainCellInspection | null {
-  let sampled = sampleRainGridAt(grid, lat, lon);
+  let sampled = sampleRainGridAt(grid, lat, lon, SNAP_RADIUS_DEG);
   if (!sampled) {
     const inCoverage =
       coverage !== null &&
