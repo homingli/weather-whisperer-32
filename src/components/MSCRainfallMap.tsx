@@ -6,11 +6,11 @@ import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import type { UserLocation } from './NowcastMapShared';
 
 // The MSC map pulls MapLibre into the lazy chunk so the map bundle is only fetched
-// when the nowcast map renders. Unlike the HKO map there is NO "Load Map"
-// prompt: MSC serves small cached WMS tiles (not a 2.7 MB CSV), so MSC
-// auto-loads without a tap (user decision 2026-08-07, FR-001). It still waits
-// for its slot to be approached — the same mount gate as RainfallMap
-// (useMapMountGate) — so an off-screen map costs nothing at start-up.
+// when the nowcast map renders. It auto-loads with no prompt (user decision
+// 2026-08-07, FR-001 — small cached WMS tiles; the HKO map dropped its
+// prompt the same way 2026-12-25). It still waits for its slot to be
+// approached — the same mount gate as RainfallMap (useMapMountGate) — so an
+// off-screen map costs nothing at start-up.
 const MSCRainfallMapInner = lazy(() => import('./MSCRainfallMapInner'));
 
 const LoadingShell = () => {

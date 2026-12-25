@@ -5,10 +5,12 @@
 // title row collapses it again. Both states are buttons with 44px-class tap
 // targets, so the toggle must be reachable by role/aria-label, not class.
 //
-// NowcastTimelineBar — the horizontally-scrolling step-label row carries
-// data-swiper-no-swipe, the hook MobileSwiperDeck's noSwipingSelector reads
-// to keep the row's horizontal scroll from being hijacked into a deck swipe.
-// The bar compacts to a single row on phones (labels are sm+ only — the
+// NowcastTimelineBar — the floating panel carries data-swiper-no-swipe on
+// its ROOT, the hook MobileSwiperDeck's noSwipingSelector reads to keep
+// every control inside it (slider drags, play taps, the step-label row's
+// horizontal scroll) from being hijacked into a deck swipe. The bar is a
+// compact glass panel the callers anchor at the map's bottom-left corner;
+// it compacts to play + time + slider on phones (labels are sm+ only — the
 // slider is the step selector there), so the play button and the time
 // readout are the mobile-visible contract: 44px tap target, active step
 // time always readable. jsdom ignores responsive CSS, so the label-row
@@ -80,7 +82,7 @@ describe('MapLegend', () => {
 });
 
 describe('NowcastTimelineBar', () => {
-  it('marks the step-label scroll row as a no-swipe zone for the deck', () => {
+  it('marks the whole panel as a no-swipe zone for the deck', () => {
     renderWithLanguage(
       <NowcastTimelineBar
         stepTimes={['16:30', '17:00', '17:30']}
@@ -91,11 +93,14 @@ describe('NowcastTimelineBar', () => {
       />,
     );
     // MobileSwiperDeck's noSwipingSelector matches by closest(), so the
-    // attribute on the scroll container covers its buttons AND the gaps
-    // between them.
-    const row = document.querySelector('[data-swiper-no-swipe]');
-    expect(row).not.toBeNull();
-    expect(row!.querySelectorAll('button')).toHaveLength(3);
+    // attribute on the panel ROOT covers the play button, the slider's
+    // drag surface, the label row's buttons AND the gaps between them.
+    const panel = document.querySelector('[data-swiper-no-swipe]');
+    expect(panel).not.toBeNull();
+    for (const time of ['16:30', '17:00', '17:30']) {
+      expect(panel!.textContent).toContain(time);
+    }
+    expect(panel!.querySelector('input[type="range"]')).not.toBeNull();
   });
 
   it('selecting a step reports its index and the active label is announced', async () => {
