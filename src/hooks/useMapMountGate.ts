@@ -23,7 +23,7 @@ const MAP_ROOT_MARGIN = '0px 0px 200px 0px';
  *
  * Without an IntersectionObserver the viewport gate is open from the first
  * render: it degrades to the old always-mount behaviour, never to a map that
- * cannot appear. The card, header and "Load Map" prompt are not gated.
+ * cannot appear. The card and header are not gated — only the inner map.
  */
 export function useMapMountGate(mount: boolean, areaRef: RefObject<HTMLElement | null>): boolean {
   const isMobile = useIsMobile();

@@ -178,6 +178,31 @@ describe('nowcastCache', () => {
     });
   });
 
+  describe('readNowcastCache allowStale (failed-refresh fallback seed)', () => {
+    it('an expired-but-recent snapshot returns with allowStale, still null without', () => {
+      // RainfallMap seeds React Query's initialData with the expired rows so
+      // a failed refresh degrades to the stale pill over real data instead
+      // of a blocking error overlay; every other reader keeps strict TTL.
+      seedEnvelope({ cachedAt: Date.now() - TIMING.NOWCAST_CACHE_TTL_MS - 1 });
+      expect(readNowcastCache()).toBeNull();
+      expect(readNowcastCache({ allowStale: true })).not.toBeNull();
+      expect(readNowcastCache({ allowStale: true })?.rows).toEqual(sampleRows);
+    });
+
+    it('an entry older than NOWCAST_STALE_FALLBACK_MAX_MS drops even with allowStale', () => {
+      // Past the bound the grid's ~2 h step horizon is entirely in the past:
+      // painting it as current misleads, so the error overlay is the honest
+      // state and the seed must not exist.
+      seedEnvelope({ cachedAt: Date.now() - TIMING.NOWCAST_STALE_FALLBACK_MAX_MS - 1 });
+      expect(readNowcastCache({ allowStale: true })).toBeNull();
+    });
+
+    it('a fresh snapshot behaves identically under both modes', () => {
+      seedEnvelope({});
+      expect(readNowcastCache()).toEqual(readNowcastCache({ allowStale: true }));
+    });
+  });
+
   describe('touchNowcastCache', () => {
     it('refreshes cachedAt so a just-expired entry becomes fresh again', () => {
       // This is the HEAD-probe path: rows unchanged, TTL must restart.
