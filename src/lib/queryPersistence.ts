@@ -22,11 +22,46 @@ import {
   Persister,
 } from '@tanstack/query-persist-client-core';
 
-export const PERSIST_SCHEMA_VERSION = 'v1';
+export const PERSIST_SCHEMA_VERSION = 'v2';
 const STORAGE_KEY = `weather-rq-cache-${PERSIST_SCHEMA_VERSION}`;
 const MAX_BYTES = 512 * 1024;
-// v1 is the first schema, so no legacy-key sweep exists yet. When bumping
-// to v2, sweep the old STORAGE_KEY once on module load.
+// v2 bump reason: v1 entries may contain the nowcast RainGrid whose typed
+// arrays JSON-round-trip into {0:...} objects (see isGridQueryKey). Drop
+// the old key once so no poisoned snapshot restores into the new schema.
+const LEGACY_STORAGE_KEY = 'weather-rq-cache-v1';
+if (typeof window !== 'undefined') {
+  try {
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    // Disabled storage — nothing to sweep.
+  }
+}
+
+/**
+ * Query keys whose data carries RainGrid typed arrays (Float64Array cell
+ * lattices, Float32Array values): `['hkoGriddedRainfallNowcast']` (the full
+ * map, RainfallMapInner) and `['hkoLocalRainNowcast', lat, lon]` (the
+ * district crop, nowcastLocal.ts / useNowcastAutoLoad).
+ *
+ * JSON persistence turns typed arrays into `{0: ...}` objects. The restored
+ * grid still PAINTS — the GeoJSON conversion indexes numerically — but every
+ * `.length` consumer silently breaks: `nearestIndexWithinDomain` reads
+ * `arr.length` (undefined → `hi = NaN` → the binary search never runs →
+ * `best = 0`), so tap-to-inspect resolves every tap as out-of-domain and the
+ * readout never appears. These queries already have a JSON-safe persistence
+ * layer of their own (nowcastCache v3 stores LZString rows; the grid is
+ * rebuilt with real typed arrays on mount), so excluding them here costs
+ * nothing and keeps the query cache JSON-clean.
+ */
+const GRID_QUERY_KEY_PREFIXES: readonly string[] = [
+  'hkoGriddedRainfallNowcast',
+  'hkoLocalRainNowcast',
+];
+
+export function isGridQueryKey(queryKey: readonly unknown[]): boolean {
+  const head = queryKey[0];
+  return typeof head === 'string' && GRID_QUERY_KEY_PREFIXES.includes(head);
+}
 
 export const persister: Persister = {
   persistClient: async (client: PersistedClient) => {

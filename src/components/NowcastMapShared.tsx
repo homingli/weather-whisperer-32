@@ -18,16 +18,25 @@ export interface UserLocation {
 }
 
 /**
- * Step-control bar under the map header: play/pause, active step time,
- * range slider and — on sm+ viewports — the horizontally-scrolling
- * step-label row.
+ * Floating nowcast timeline panel: play/pause, active step time, range
+ * slider and — on sm+ viewports — the horizontally-scrolling step-label
+ * row, all inside one glass panel.
  *
- * Mobile compacts to a single 44px row (play, time, slider): every pixel
- * here is a pixel taken from the map, which is the slide's whole point
- * (~84px → ~60px). The label row is dropped below sm because the slider
- * already IS the step selector — 6-13 steps across a full-width thumb
- * track are tap-precise — and the four map corners (zoom, stale pill,
- * controls cluster, legend) leave no free spot for a floating pill.
+ * Placement contract: the caller anchors this INSIDE the map area, in a
+ * bottom-left stack (absolute bottom-13 sm:bottom-4 left-4 right-4,
+ * pointer-events-none) above the collapsed legend pill — bottom-13 clears
+ * the legend on phone widths where the full-size panel would overlap it;
+ * sm+ has the width to sit at the corner. The container lets empty margins
+ * pass taps through to the map; this root opts back in for its controls.
+ * (This used to be a full-width strip above the map costing it ~60-84px of
+ * permanent height; the panel floats so the map keeps the space — user
+ * decision 2026-12-25 — and the data-state chips render above it in the
+ * same stack instead of fighting for the corner.)
+ *
+ * Mobile compacts to play + time + slider: every pixel here is a pixel
+ * taken from the map, which is the slide's whole point. The label row is
+ * dropped below sm because the slider already IS the step selector —
+ * 6-13 steps across a full-width thumb track are tap-precise.
  *
  * `trailing` carries source-specific bits into the time readout (MSC shows
  * the Vancouver timezone abbreviation next to its step time).
@@ -49,8 +58,11 @@ export function NowcastTimelineBar({
 }) {
   const { t } = useLanguage();
   return (
-    <div className="px-4 py-2 sm:px-6 sm:py-5 bg-background/50 border-b border-border/50 flex flex-row items-center gap-3 sm:gap-6">
-      <div className="flex items-center gap-2 sm:gap-3">
+    <div
+      data-swiper-no-swipe
+      className="pointer-events-auto w-full max-w-[24rem] rounded-lg border border-border/50 bg-background/90 backdrop-blur-xs shadow-xs px-3 py-2 flex flex-col gap-1"
+    >
+      <div className="flex items-center gap-2.5">
         <button
           onClick={onTogglePlay}
           // 44×44 tap target per the repo's WCAG convention (matches the
@@ -62,63 +74,50 @@ export function NowcastTimelineBar({
         >
           {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
         </button>
-        <div className="flex flex-col min-w-0 sm:min-w-[80px]">
-          {/* Kicker hidden on mobile: the row already reads as a timeline
-              (play button + slider), and the header above the map says
-              NOWCAST. */}
-          <span className="hidden sm:block text-xs text-muted-foreground uppercase font-semibold tracking-wider">{t('nowcast.forecastStep')}</span>
-          <span className="text-base sm:text-lg font-bold text-foreground whitespace-nowrap tabular-nums">
-            {stepTimes[activeStepIndex]}
-            {trailing}
-          </span>
-        </div>
+        <span className="text-lg font-bold text-foreground whitespace-nowrap tabular-nums">
+          {stepTimes[activeStepIndex]}
+          {trailing}
+        </span>
       </div>
 
-      <div className="flex-1 min-w-0 w-full flex flex-col gap-1 sm:gap-2">
-        <input
-          type="range"
-          min={0}
-          max={stepTimes.length - 1}
-          value={activeStepIndex}
-          onChange={(e) => onSelectStep(parseInt(e.target.value))}
-          /* The input is the hit area — 44px on phones, where this slider is
-             the sole step selector once the label row hides (24px on sm+,
-             both above WCAG 2.5.8's floor); the .nowcast-slider CSS draws
-             the 6px track pill and the primary thumb inside it. h-11 costs
-             no bar height: the row is already 44px via the play button. */
-          className="nowcast-slider w-full h-11 sm:h-6 rounded-lg appearance-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-          aria-label={t('nowcast.slider')}
-          /* Screen readers announce the step TIME, not a bare index — the
-             label row (sm+) is display:none on phones, so this is the only
-             time-labeled step navigation a mobile SR user gets. */
-          aria-valuetext={stepTimes[activeStepIndex]}
-        />
-        {/* Step labels, sm+ only (mobile relies on the slider — see the
-            component comment). Many GeoMet/HKO steps overflow a 440+ px
-            card, so the row scrolls horizontally (hidden scrollbar) instead
-            of clipping against the card's overflow-x:hidden. w-max keeps the
-            flex content sized to the buttons; min-w-full + justify-between
-            spread a small step count across the full width. data-swiper-no-swipe
-            marks the row for MobileSwiperDeck's noSwipingSelector — its
-            horizontal scroll must not be hijacked into a deck swipe. */}
-        <div
-          data-swiper-no-swipe
-          className="hidden sm:block overflow-x-auto text-xs font-semibold text-muted-foreground -mx-1 px-1 scrollbar-none [&::-webkit-scrollbar]:hidden"
-        >
-          <div className="flex w-max min-w-full items-center justify-between gap-x-1">
-          {stepTimes.map((time, index) => (
-            <button
-              key={index}
-              onClick={() => onSelectStep(index)}
-              aria-current={index === activeStepIndex ? 'true' : undefined}
-              className={`px-2 py-1 whitespace-nowrap min-h-6 rounded hover:text-primary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
-                index === activeStepIndex ? 'text-primary font-bold' : ''
-              }`}
-            >
-              {time}
-            </button>
-          ))}
-          </div>
+      <input
+        type="range"
+        min={0}
+        max={stepTimes.length - 1}
+        value={activeStepIndex}
+        onChange={(e) => onSelectStep(parseInt(e.target.value))}
+        /* The input is the hit area — 44px on phones, where this slider is
+           the sole step selector once the label row hides (24px on sm+,
+           both above WCAG 2.5.8's floor); the .nowcast-slider CSS draws
+           the 6px track pill and the primary thumb inside it. */
+        className="nowcast-slider w-full h-11 sm:h-6 rounded-lg appearance-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        aria-label={t('nowcast.slider')}
+        /* Screen readers announce the step TIME, not a bare index — the
+           label row (sm+) is display:none on phones, so this is the only
+           time-labeled step navigation a mobile SR user gets. */
+        aria-valuetext={stepTimes[activeStepIndex]}
+      />
+      {/* Step labels, sm+ only (mobile relies on the slider — see the
+          component comment). Many GeoMet/HKO steps overflow the panel, so
+          the row scrolls horizontally (hidden scrollbar) instead of
+          clipping. w-max keeps the flex content sized to the buttons;
+          min-w-full + justify-between spread a small step count across the
+          full width. The panel root already carries data-swiper-no-swipe,
+          so this scroll is never hijacked into a deck swipe. */}
+      <div className="hidden sm:block overflow-x-auto text-xs font-semibold text-muted-foreground -mx-1 px-1 scrollbar-none [&::-webkit-scrollbar]:hidden">
+        <div className="flex w-max min-w-full items-center justify-between gap-x-1">
+        {stepTimes.map((time, index) => (
+          <button
+            key={index}
+            onClick={() => onSelectStep(index)}
+            aria-current={index === activeStepIndex ? 'true' : undefined}
+            className={`px-2 py-1 whitespace-nowrap min-h-6 rounded hover:text-primary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
+              index === activeStepIndex ? 'text-primary font-bold' : ''
+            }`}
+          >
+            {time}
+          </button>
+        ))}
         </div>
       </div>
     </div>

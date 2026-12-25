@@ -292,23 +292,8 @@ export default function MSCRainfallMapInner({
   const { t } = useLanguage();
 
   return (
-    <div className="absolute inset-0 flex flex-col">
-      {hasLoadedOnce && stepCount > 0 && (
-        <NowcastTimelineBar
-          stepTimes={stepTimes}
-          activeStepIndex={activeStepIndex}
-          isPlaying={isPlaying}
-          onTogglePlay={() => setIsPlaying(!isPlaying)}
-          onSelectStep={selectStep}
-          trailing={
-            <span className="ml-1.5 text-xs font-semibold text-muted-foreground" title="America/Vancouver">
-              {tzAbbr}
-            </span>
-          }
-        />
-      )}
-
-      <div className="rainfall-map-area no-swipe relative flex-1 min-h-0 w-full bg-muted/20">
+    <div className="absolute inset-0">
+      <div className="rainfall-map-area no-swipe relative h-full w-full bg-muted/20">
         <MapTopRightControls
           time={observationTime ? (
             <>
@@ -378,14 +363,32 @@ export default function MSCRainfallMapInner({
         {/* No-precipitation chip (non-blocking). Shown only when every
             probed step was dry; role=status announces it to screen readers
             (review issues 2, 5). */}
-        {hasLoadedOnce && hasRain === false && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="absolute bottom-4 left-4 z-400 flex items-center gap-2 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs text-muted-foreground"
-          >
-            <CloudRain className="w-3.5 h-3.5 shrink-0" />
-            <span>{t('msc.noPrecipitation')}</span>
+        {hasLoadedOnce && (
+          <div className="absolute bottom-13 sm:bottom-4 left-4 right-4 z-600 flex flex-col items-start gap-2 pointer-events-none">
+            {hasRain === false && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-center gap-2 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs text-muted-foreground"
+              >
+                <CloudRain className="w-3.5 h-3.5 shrink-0" />
+                <span>{t('msc.noPrecipitation')}</span>
+              </div>
+            )}
+            {stepCount > 0 && (
+              <NowcastTimelineBar
+                stepTimes={stepTimes}
+                activeStepIndex={activeStepIndex}
+                isPlaying={isPlaying}
+                onTogglePlay={() => setIsPlaying(!isPlaying)}
+                onSelectStep={selectStep}
+                trailing={
+                  <span className="ml-1.5 text-xs font-semibold text-muted-foreground" title="America/Vancouver">
+                    {tzAbbr}
+                  </span>
+                }
+              />
+            )}
           </div>
         )}
       </div>

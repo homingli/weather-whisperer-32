@@ -64,8 +64,9 @@ export const STORAGE_KEYS = {
   RECENT_CITIES: 'weather-recent-cities',
   /** Last-known weather snapshot for cold-start first paint. Schema-versioned. */
   LAST_KNOWN: 'weather-last-known-v2',
-  /** Gridded rainfall nowcast snapshot (sparse rain-only rows). Read at mount
-   *  to skip the "Load Map" prompt when fresh (≤ NOWCAST_CACHE_TTL_MS).
+  /** Gridded rainfall nowcast snapshot (sparse rain-only rows). Read at
+   *  mount so a fresh snapshot (≤ NOWCAST_CACHE_TTL_MS) paints the map with
+   *  no network round-trip; an expired one still seeds it (allowStale).
    *  Schema-versioned. */
   NOWCAST_CACHE: 'weather-nowcast-cache-v2',
   /** Easter egg: `yyyy-MM-dd` of the last HK holiday the confetti toast fired
@@ -90,6 +91,14 @@ export const LAST_KNOWN_SCHEMA_VERSION = 2 as const;
  *  on disk (98.8% of CSV rows are 0.00) and cache-hit mounts skip the 58k-line
  *  CSV re-parse. v2 entries drop on read and re-fetch from the network. */
 export const NOWCAST_CACHE_SCHEMA_VERSION = 3 as const;
+
+/** Half-width of the HKO nearby (crop) nowcast box, in degrees. HKO cell
+ *  spacing is ~0.018° lat / ~0.0195° lon, so ±0.1° ≈ ±5 cells each way ≈ an
+ *  11 km square centered on the requested point — "neighborhood" at HKO's
+ *  nowcast resolution without sampling single-cell noise. Lives here (not in
+ *  api/nowcast.ts) because both the serverless cropper AND the client-side
+ *  tap-to-inspect coverage box derive from it: one definition, no drift. */
+export const NOWCAST_CROP_SPAN_DEG = 0.1;
 
 // ---------------------------------------------------------------------------
 // MSC (Meteorological Service of Canada) nowcast — GeoMet WMS
@@ -191,15 +200,25 @@ export const TIMING = {
   /** Gridded rainfall nowcast background refetch interval (matches HKO 30-min generation cadence) */
   NOWCAST_REFETCH_INTERVAL_MS: 30 * 60 * 1000,
   /** Gridded rainfall nowcast localStorage cache TTL. Within this window,
-   *  the CSV is served from cache (skip "Load Map" prompt + skip network).
-   *  Aligned with HKO's 30-min generation cadence so the next refetch always
-   *  sees a fresh file (worst case: cache expires 5 min before next file). */
+   *  the snapshot seeds the query as fresh initialData (no network on
+   *  mount). Aligned with HKO's 30-min generation cadence so the next
+   *  refetch always sees a fresh file (worst case: cache expires 5 min
+   *  before next file). */
   NOWCAST_CACHE_TTL_MS: 15 * 60 * 1000,
+  /** Upper age bound for the expired-cache fallback seed (readNowcastCache's
+   *  allowStale option): an expired snapshot up to this old still seeds the
+   *  map's initialData, so a failed refresh degrades to the stale pill over
+   *  real (old) data instead of a blocking error overlay. Beyond this the
+   *  grid's ~2 h step horizon is entirely in the past — painting it as
+   *  current misleads, so the error overlay is the honest state. */
+  NOWCAST_STALE_FALLBACK_MAX_MS: 2 * 60 * 60 * 1000,
   /** District-scale nowcast crop fetch timeout (api/nowcast). Must exceed
-   *  the function's own 8 s upstream budget — a cold fetch where the
+   *  the function's own 15 s upstream budget — a cold fetch where the
    *  function spends its full budget waiting on HKO must still complete
-   *  client-side, or the first (cache-warming) hit always fails. */
-  LOCAL_NOWCAST_TIMEOUT_MS: 10_000,
+   *  client-side, or the first (cache-warming) hit always fails. Sized for
+   *  the throttled ~250 KB/s HKO→Vercel pipe (2.7 MB ≈ 11 s), not the
+   *  ~8 MB/s fast windows. */
+  LOCAL_NOWCAST_TIMEOUT_MS: 16_000,
   /** MSC GeoMet tile fetch timeout (30s — matches the HKO nowcast fetch). */
   MSC_TIMEOUT_MS: 30000,
   /** HKO warnings / storm signal TTL — push-driven, sub-minute user expectation. Used as the SourceState.ttlMs for HKO since warnings are the most volatile HKO slice in a unified fetch. */

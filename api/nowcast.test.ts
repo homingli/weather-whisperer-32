@@ -2,10 +2,11 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 // Named HTTP-method exports — the Web fetch-style contract the Vercel Node
 // runtime honours (same as api/feedback.ts). Aliased for brevity.
-import { GET as handler, HEAD as headHandler } from './nowcast';
+import { CROP_SPAN_DEG, GET as handler, HEAD as headHandler } from './nowcast';
 // The map's real client parser: the dry-day cases below are a contract
 // between this function's output and whatever RainfallMapInner makes of it.
 import { parseRainfallCSVText } from '../src/lib/rainfallGrid';
+import { NOWCAST_CROP_SPAN_DEG } from '../src/lib/constants';
 
 /** One synthetic HKO nowcast row: UpdateTime, EndTime, Lat, Lon, Value. */
 function row(lat: number, lon: number, value: number, endTime = '202609171630'): string {
@@ -389,5 +390,17 @@ describe('api/nowcast', () => {
       fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
       expect((await runHead()).status).toBe(502);
     });
+  });
+});
+
+describe('crop half-width drift guard', () => {
+  // api/nowcast.ts cannot import ../src (the deployed @vercel/node bundle
+  // dies on cross-tree imports — the 2026-12-25 staging 500s), so the server
+  // crop half-width is a literal there while the client coverage box uses
+  // NOWCAST_CROP_SPAN_DEG from src/lib/constants.ts. This test is the only
+  // thing keeping the two numbers identical: drift here means the crop the
+  // server cuts and the box the client treats as covered diverge silently.
+  it('keeps api/nowcast CROP_SPAN_DEG in lockstep with NOWCAST_CROP_SPAN_DEG', () => {
+    expect(CROP_SPAN_DEG).toBe(NOWCAST_CROP_SPAN_DEG);
   });
 });

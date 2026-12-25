@@ -15,9 +15,13 @@
 // MapLibreMap is stubbed (jsdom has no WebGL canvas); the assertions are on
 // the fetch calls the queryFn makes, not on painted tiles. The stub exposes
 // the rainfall FeatureCollection length it was handed so the "arrival →
-// display" suite can verify the grid actually reaches the map layer.
+// display" suite can verify the grid actually reaches the map layer, plus a
+// click affordance for the tap-to-inspect suite: clicking the stub taps the
+// (22.300, 114.200) cell of the wet fixtures, the inner button taps far
+// outside any fixture grid's domain.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LanguageProvider } from '@/contexts/LanguageProvider';
 import { ThemeProvider } from '@/contexts/ThemeProvider';
@@ -25,15 +29,60 @@ import { UnitsProvider } from '@/contexts/UnitsProvider';
 import { act, fireEvent, render } from '@testing-library/react';
 import RainfallMapInner from './RainfallMapInner';
 import { TIMING } from '@/lib/constants';
-import { readNowcastCache, type NowcastCacheRead } from '@/lib/nowcastCache';
+import { type NowcastCacheRead } from '@/lib/nowcastCache';
 import { parseRainfallCSVText, buildRainGrid, type RainGrid } from '@/lib/rainfallGrid';
 
 vi.mock('./MapLibreMap', () => ({
-  MapLibreMap: ({ rainfall }: { rainfall?: { features?: unknown[] } }) => (
+  MapLibreMap: ({
+    rainfall,
+    onMapClick,
+    inspectMarker,
+    inspectCallout,
+  }: {
+    rainfall?: { features?: unknown[] };
+    onMapClick?: (lng: number, lat: number) => void;
+    inspectMarker?: [number, number];
+    inspectCallout?: ReactNode;
+  }) => (
     <div
       data-testid="maplibre-stub"
       data-rainfall-count={rainfall?.features?.length ?? -1}
-    />
+      onClick={() => onMapClick?.(114.2, 22.3)}
+    >
+      {/* The tap-to-inspect position indicator: present only while an
+          inspection with an honest readout is open, [lng, lat] ordered
+          exactly as the real MapLibreMap receives it. */}
+      {inspectMarker && (
+        <span
+          data-testid="inspect-marker"
+          data-lat={inspectMarker[1]}
+          data-lng={inspectMarker[0]}
+        />
+      )}
+      {/* Mirror of MapLibreMap's native click-stopper on the popup content:
+          a tap on the readout must not land on the map as a new inspect. */}
+      <div onClick={(e) => e.stopPropagation()}>{inspectCallout}</div>
+      <button
+        type="button"
+        data-testid="map-tap-far"
+        onClick={(e) => {
+          e.stopPropagation();
+          // Vancouver — outside the PRD coverage box entirely, so no honest
+          // cell exists to describe and the chip must stay closed.
+          onMapClick?.(-123.12, 49.28);
+        }}
+      />
+      <button
+        type="button"
+        data-testid="map-tap-dry-prd"
+        onClick={(e) => {
+          e.stopPropagation();
+          // (113.5, 22.9): misses the wet lattice on both axes but sits
+          // inside the published PRD box — HKO-published dry.
+          onMapClick?.(113.5, 22.9);
+        }}
+      />
+    </div>
   ),
 }));
 
@@ -385,42 +434,32 @@ describe('RainfallMapInner arrival → display', () => {
   });
 });
 
-// ── Crop-first mobile slide ─────────────────────────────────────────────────
+// ── Unified full-domain map ─────────────────────────────────────────────────
 //
-// cropFirst renders the KB-sized district crop — the same React Query entry
-// the rain-start banner auto-loads (nowcastLocal.ts) — as the default view,
-// and parks the ~sparse full-domain download behind the "Whole region" chip
-// (or a crop fetch failure). Fixtures route by URL shape: the crop carries
-// lat=/lon=, the full domain carries mode=full.
+// One source: the map always fetches /api/nowcast?mode=full (sparse rain
+// rows). The old crop-first dual source — district crop as the default view,
+// the ~sparse domain parked behind a "Whole region" chip — is gone: it made
+// tap-to-inspect dead until the chip was tapped, dropped the play bar
+// whenever the crop came back dry, and auto-zoomed the camera on every scope
+// flip. These tests pin the invariants the unified design depends on: no
+// crop-endpoint traffic, the deck-swipe window around the blocking load,
+// and the play-bar/no-rain-chip pairing across wet and dry payloads.
 
-/** Distinct cell count from the crop fixture's 2: the scope swap is only
- *  observable if the full-domain body lands as a different rainfall count. */
-const FULL_CSV = [
-  HEADER,
-  '202609171730,202609171800,22.300,114.200,1.00',
-  '202609171730,202609171800,22.318,114.220,2.00',
-  '202609171730,202609171800,22.336,114.240,3.00',
-].join('\n');
-
-function renderCropFirst(queryClient: QueryClient) {
-  return render(
-    <ThemeProvider>
-      <LanguageProvider>
-        <QueryClientProvider client={queryClient}>
-          <RainfallMapInner
-            initialNowcast={null}
-            cropFirst
-            userLocation={{ latitude: 22.3, longitude: 114.2 }}
-          />
-        </QueryClientProvider>
-      </LanguageProvider>
-    </ThemeProvider>,
-  );
-}
-
-describe('RainfallMapInner crop-first slide', () => {
+describe('RainfallMapInner unified full-domain source', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   const realFetch = globalThis.fetch;
+
+  function renderMap(queryClient: QueryClient) {
+    return render(
+      <ThemeProvider>
+        <LanguageProvider>
+          <QueryClientProvider client={queryClient}>
+            <RainfallMapInner initialNowcast={null} />
+          </QueryClientProvider>
+        </LanguageProvider>
+      </ThemeProvider>,
+    );
+  }
 
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -428,10 +467,10 @@ describe('RainfallMapInner crop-first slide', () => {
     window.localStorage.clear();
   });
 
-  it('renders the crop without touching the full endpoint, and never writes the full cache', async () => {
-    fetchMock = vi.fn(async (url: string | URL) => {
-      if (String(url).includes('mode=full')) {
-        throw new Error('full domain must not be fetched while the crop view is default');
+  it('never fetches the district crop endpoint', async () => {
+    fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        throw new Error('HEAD not expected in these tests (no previous data)');
       }
       return new Response(wetCsv('202609171730'), {
         status: 200,
@@ -439,21 +478,17 @@ describe('RainfallMapInner crop-first slide', () => {
       });
     });
     vi.stubGlobal('fetch', fetchMock);
-    window.localStorage.clear();
 
-    const { getByTestId } = renderCropFirst(new QueryClient());
+    const { getByTestId } = renderMap(new QueryClient());
     await vi.waitFor(() => {
       expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
     });
-    // Crop mode only: exactly one fetch, the crop URL.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toContain('lat=22.300');
-    // The crop's rows must not pose as a full-domain snapshot in the
-    // localStorage cache the whole-region view reads as initialData.
-    expect(readNowcastCache()).toBeNull();
+    for (const call of fetchMock.mock.calls) {
+      expect(String(call[0])).not.toContain('lat=');
+    }
   });
 
-  it('"Whole region" tap fetches the full domain while the crop stays on screen', async () => {
+  it('map area stays deck-swipeable during the blocking load, then owns touch once live', async () => {
     let resolveFull: ((r: Response) => void) | undefined;
     fetchMock = vi.fn(async (url: string | URL) => {
       if (String(url).includes('mode=full')) {
@@ -468,116 +503,21 @@ describe('RainfallMapInner crop-first slide', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { getByTestId, getByRole } = renderCropFirst(new QueryClient());
+    const { container, getByTestId } = renderMap(new QueryClient());
+
+    // Pending full download = blocking load: the area must NOT carry
+    // no-swipe, or a slow download would trap the user on the slide.
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).not.toBeInTheDocument();
+
+    resolveFull?.(new Response(wetCsv('202609171730'), { status: 200, headers: { 'Content-Type': 'text/csv' } }));
     await vi.waitFor(() => {
       expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
     });
-
-    fireEvent.click(getByRole('button', { name: 'Switch rainfall map to the whole region' }));
-
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(String(fetchMock.mock.calls[1][0])).toContain('mode=full');
-    // The crop grid stays painted while the download runs — the upgrade must
-    // not blank a view that is already useful.
-    expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
-
-    resolveFull?.(new Response(FULL_CSV, { status: 200, headers: { 'Content-Type': 'text/csv' } }));
-    await vi.waitFor(() => {
-      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '3');
-    });
-    // Destination naming: once the whole region is up, the chip offers back.
-    expect(getByRole('button', { name: 'Switch rainfall map to the nearby view' })).toBeInTheDocument();
+    // Live map owns touch again: pan yields to MapLibre, not the deck.
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).toBeInTheDocument();
   });
 
-  it('crop fetch failure falls back to the full domain automatically', async () => {
-    fetchMock = vi.fn(async (url: string | URL) => {
-      if (String(url).includes('mode=full')) {
-        return new Response(FULL_CSV, { status: 200, headers: { 'Content-Type': 'text/csv' } });
-      }
-      // The function's 502 contract for an upstream failure.
-      return new Response(JSON.stringify({ error: 'upstream_error' }), {
-        status: 502,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const { getByTestId } = renderCropFirst(new QueryClient());
-    // The crop query's own retry: 1 delays the terminal failure ~1s, then the
-    // fallback upgrades to the whole-region fetch — the pre-crop-first
-    // behavior — instead of an error overlay over a KB-sized miss.
-    await vi.waitFor(
-      () => {
-        expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '3');
-      },
-      { timeout: 5000 },
-    );
-    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('mode=full');
-  });
-
-  it('double failure (crop 502 + full 502) → overlay retry re-arms BOTH queries', async () => {
-    const serverDown = () =>
-      new Response(JSON.stringify({ error: 'upstream_error' }), {
-        status: 502,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    fetchMock = vi.fn(async () => serverDown());
-    vi.stubGlobal('fetch', fetchMock);
-
-    const { getByRole, findByText } = renderCropFirst(new QueryClient());
-
-    // Crop fails (~1s retry), auto-upgrade fires the full fetch, which fails
-    // too (~1s retry) → nothing renderable, error overlay. The overlay can
-    // paint while the full query's own retry is still pending, so wait for
-    // that attempt to land before tapping: the settled double-failure state
-    // is crop, crop retry, full, full retry = 4 calls.
-    expect(await findByText('Failed to load data', {}, { timeout: 6000 })).toBeInTheDocument();
-    await vi.waitFor(
-      () => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4),
-      { timeout: 4000 },
-    );
-    // Let the final 502 commit to React state before tapping: retries are
-    // exhausted at this point (crop, crop retry, full, full retry), so a
-    // short settle is deterministic. Tapping earlier could read a closure
-    // with fullError still unset and skip the full re-arm.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-    const callsBeforeRetry = fetchMock.mock.calls.length;
-
-    // One tap must re-arm both: retrying the crop alone would re-hit the
-    // known-broken endpoint while the recoverable full fetch sat idle.
-    fireEvent.click(getByRole('button', { name: 'Try Again' }));
-    await vi.waitFor(() => {
-      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
-    });
-    const retriedUrls = fetchMock.mock.calls
-      .slice(callsBeforeRetry)
-      .map((call) => String(call[0]));
-    expect(retriedUrls.some((u) => u.includes('lat=22.300'))).toBe(true);
-    expect(retriedUrls.some((u) => u.includes('mode=full'))).toBe(true);
-  });
-
-  it('dry crop (valid, header-only) → no-rain chip, no full fetch', async () => {
-    fetchMock = vi.fn(async (url: string | URL) => {
-      if (String(url).includes('mode=full')) {
-        throw new Error('full domain must not be fetched for a dry crop');
-      }
-      // api/nowcast.ts crop contract: a fully-dry district is a VALID
-      // outcome served as a header-only CSV.
-      return new Response(HEADER, { status: 200, headers: { 'Content-Type': 'text/csv' } });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const { getByTestId, queryByText } = renderCropFirst(new QueryClient());
-    await vi.waitFor(() => {
-      expect(getByTestId('no-rain-chip')).toHaveTextContent('No rain detected right now');
-    });
-    expect(queryByText('Failed to load data')).not.toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('desktop (cropFirst off) never fetches the crop endpoint', async () => {
+  it('wet payload → floating timeline bar (play + slider) renders', async () => {
     fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
       if (init?.method === 'HEAD') {
         throw new Error('HEAD not expected in these tests (no previous data)');
@@ -589,46 +529,303 @@ describe('RainfallMapInner crop-first slide', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { getByTestId } = render(
-      <ThemeProvider>
-        <LanguageProvider>
-          <QueryClientProvider client={new QueryClient()}>
-            <RainfallMapInner initialNowcast={null} />
-          </QueryClientProvider>
-        </LanguageProvider>
-      </ThemeProvider>,
-    );
+    const { getByRole, queryByTestId } = renderMap(new QueryClient());
     await vi.waitFor(() => {
-      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
+      expect(getByRole('button', { name: 'Play timeline' })).toBeInTheDocument();
     });
-    for (const call of fetchMock.mock.calls) {
-      expect(String(call[0])).not.toContain('lat=');
-    }
+    // The slider is the step selector on phones (the label row hides there).
+    expect(getByRole('slider')).toBeInTheDocument();
+    // Raining → the no-rain chip must not share the stack.
+    expect(queryByTestId('no-rain-chip')).not.toBeInTheDocument();
   });
 
-  it('map area stays deck-swipeable during the blocking load, then owns touch once live', async () => {
-    let resolveCrop: ((r: Response) => void) | undefined;
-    fetchMock = vi.fn(async (url: string | URL) => {
-      if (String(url).includes('mode=full')) {
-        return new Response(FULL_CSV, { status: 200, headers: { 'Content-Type': 'text/csv' } });
+  it('dry payload → play bar hidden, no-rain chip explains the empty map', async () => {
+    // A fully dry payload builds no grid, so there are no steps to play —
+    // the chip is the honest state (this is what dropped the bar in the old
+    // nearby view; on the unified map it only happens when the WHOLE domain
+    // is dry, not when the user's district happens to be).
+    fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        throw new Error('HEAD not expected in these tests (no previous data)');
       }
-      return new Promise<Response>((resolve) => {
-        resolveCrop = resolve;
+      return new Response(DRY_CSV, {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv' },
       });
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { container, getByTestId } = renderCropFirst(new QueryClient());
-
-    // Pending crop = blocking load: the area must NOT carry no-swipe, or a
-    // slow crop-fallback download would trap the user on the slide.
-    expect(container.querySelector('.rainfall-map-area.no-swipe')).not.toBeInTheDocument();
-
-    resolveCrop?.(new Response(wetCsv('202609171730'), { status: 200, headers: { 'Content-Type': 'text/csv' } }));
+    const { getByTestId, queryByRole } = renderMap(new QueryClient());
     await vi.waitFor(() => {
-      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '2');
+      expect(getByTestId('no-rain-chip')).toHaveTextContent('No rain detected right now');
     });
-    // Live map owns touch again: pan yields to MapLibre, not the deck.
-    expect(container.querySelector('.rainfall-map-area.no-swipe')).toBeInTheDocument();
+    expect(queryByRole('button', { name: 'Play timeline' })).not.toBeInTheDocument();
+    expect(queryByRole('slider')).not.toBeInTheDocument();
+  });
+});
+
+// ── Tap-to-inspect readout ──────────────────────────────────────────────────
+//
+// Tapping the map opens the readout chip for the tapped cell (district ·
+// rate · verdict); the first grid arrival auto-inspects the user's own cell
+// so the pane opens with a verdict, not a territory-wide blob. Fixtures
+// stamp their steps relative to Date.now() (HKT-formatted — the one zone
+// hkoStepEndToEpoch reads) so the verdicts never rot as the wall clock
+// advances: step 1 ends 10 min out (window straddles now → raining-now),
+// step 2 ends 40 min out (→ rain-expected).
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** "YYYYMMDDHHmm" in HK local time (+08:00, no DST) for hkoStepEndToEpoch. */
+function hkoStamp(ms: number): string {
+  const t = new Date(ms + 8 * 60 * 60 * 1000);
+  return (
+    `${t.getUTCFullYear()}${pad2(t.getUTCMonth() + 1)}${pad2(t.getUTCDate())}` +
+    `${pad2(t.getUTCHours())}${pad2(t.getUTCMinutes())}`
+  );
+}
+
+function tapFixtureCsv(): string {
+  const update = hkoStamp(Date.now());
+  return [
+    HEADER,
+    `${update},${hkoStamp(Date.now() + 10 * 60_000)},22.300,114.200,1.50`,
+    `${update},${hkoStamp(Date.now() + 40 * 60_000)},22.318,114.220,2.00`,
+  ].join('\n');
+}
+
+// A Last-Modified different from the GET body's — the refresh test needs the
+// probe to see a CHANGED file so the query re-downloads and rebuilds the grid.
+const LM_REFRESH_HEADER = 'Fri, 18 Sep 2026 08:00:00 GMT';
+
+describe('RainfallMapInner tap-to-inspect', () => {
+  const realFetch = globalThis.fetch;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    globalThis.fetch = realFetch;
+    window.localStorage.clear();
+  });
+
+  function renderMap(
+    queryClient: QueryClient,
+    userLocation?: { latitude: number; longitude: number },
+  ) {
+    const ui = (loc?: { latitude: number; longitude: number }) => (
+      <ThemeProvider>
+        <LanguageProvider>
+          <QueryClientProvider client={queryClient}>
+            <RainfallMapInner initialNowcast={null} userLocation={loc} />
+          </QueryClientProvider>
+        </LanguageProvider>
+      </ThemeProvider>
+    );
+    const utils = render(ui(userLocation));
+    return { ...utils, rerenderWith: (loc?: { latitude: number; longitude: number }) => utils.rerender(ui(loc)) };
+  }
+
+  function serve(body: string) {
+    const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        throw new Error('HEAD not expected in these tests (no previous data)');
+      }
+      return new Response(body, {
+        status: 200,
+        headers: { 'Last-Modified': LM_NEW_HEADER, 'Content-Type': 'text/csv' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('auto-inspects the user cell when the first grid lands', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId } = renderMap(new QueryClient(), { latitude: 22.3, longitude: 114.2 });
+
+    await vi.waitFor(() => {
+      expect(getByTestId('rain-inspect')).toHaveTextContent('Kwun Tong');
+    });
+    // The on-map indicator sits on the user's own cell from the start.
+    expect(getByTestId('inspect-marker')).toHaveAttribute('data-lat', '22.3');
+    expect(getByTestId('inspect-marker')).toHaveAttribute('data-lng', '114.2');
+    // Half-hourly 1.5 mm reads as 3.0 mm/h, and the straddling wet window
+    // means the pane opens with a verdict, not just a rate.
+    expect(getByTestId('rain-inspect')).toHaveTextContent('3.0 mm/h');
+    expect(getByTestId('rain-inspect')).toHaveTextContent('Raining now');
+  });
+
+  it('a location that lands after the grid still auto-inspects', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, queryByTestId, rerenderWith } = renderMap(new QueryClient());
+
+    // Cache-seeded grid beats the location prop: the chip must not open on
+    // some default cell...
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+
+    // ...then the location resolves and the chip opens on the user's cell.
+    rerenderWith({ latitude: 22.3, longitude: 114.2 });
+    await vi.waitFor(() => {
+      expect(getByTestId('rain-inspect')).toHaveTextContent('3.0 mm/h');
+    });
+    expect(getByTestId('rain-inspect')).toHaveTextContent('Raining now');
+  });
+
+  it('tap opens the readout for the tapped cell, close dismisses it', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, getByRole, queryByTestId } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    // No user location → no auto-inspect: the chip stays closed until tapped.
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+
+    fireEvent.click(getByTestId('maplibre-stub'));
+    const chip = getByTestId('rain-inspect');
+    expect(chip).toHaveTextContent('Kwun Tong');
+    expect(chip).toHaveTextContent('3.0 mm/h');
+    expect(chip).toHaveTextContent('Raining now');
+    // The readout travels with an on-map marker at the tapped point.
+    expect(getByTestId('inspect-marker')).toHaveAttribute('data-lat', '22.3');
+    expect(getByTestId('inspect-marker')).toHaveAttribute('data-lng', '114.2');
+
+    fireEvent.click(getByRole('button', { name: 'Close rainfall readout' }));
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+    // Dismissing the readout dismisses the indicator too — no orphaned dot.
+    expect(queryByTestId('inspect-marker')).not.toBeInTheDocument();
+  });
+
+  it('a new tap re-anchors the single indicator — the old one disappears', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, getAllByTestId } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    fireEvent.click(getByTestId('maplibre-stub')); // (114.2, 22.3)
+    expect(getByTestId('inspect-marker')).toHaveAttribute('data-lat', '22.3');
+
+    // Second tap: exactly ONE indicator, at the NEW point — the readout
+    // follows it (the dry-PRD cell answers 0.0 mm/h with no district).
+    fireEvent.click(getByTestId('map-tap-dry-prd')); // (113.5, 22.9)
+    const markers = getAllByTestId('inspect-marker');
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toHaveAttribute('data-lat', '22.9');
+    expect(markers[0]).toHaveAttribute('data-lng', '113.5');
+    expect(getByTestId('rain-inspect')).toHaveTextContent('0.0 mm/h');
+  });
+
+  it('tap outside the coverage box opens nothing', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, queryByTestId } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    // Vancouver tap: outside the PRD coverage box → no honest cell → no chip,
+    // and no floating marker either — a dead tap shows nothing at all.
+    fireEvent.click(getByTestId('map-tap-far'));
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+    expect(queryByTestId('inspect-marker')).not.toBeInTheDocument();
+  });
+
+  it('dry-day lattice miss inside the PRD box answers no-rain (full pane)', async () => {
+    // A ≥ 1 h horizon so the no-rain verdict survives the sub-hour rule
+    // (tapFixtureCsv's 40-min horizon deliberately sheds it).
+    const update = hkoStamp(Date.now());
+    serve([
+      HEADER,
+      `${update},${hkoStamp(Date.now() + 90 * 60_000)},22.300,114.200,1.50`,
+    ].join('\n'));
+    const { getByTestId } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    // (113.5, 22.9) misses the wet lattice on both axes but sits inside the
+    // published PRD box — HKO-published dry, not a gap: the chip must open
+    // with the honest zero-rain answer (no district name — far from HK).
+    fireEvent.click(getByTestId('map-tap-dry-prd'));
+    expect(getByTestId('rain-inspect')).toHaveTextContent('0.0 mm/h');
+    expect(getByTestId('rain-inspect')).toHaveTextContent('No rain in the next 1 h');
+  });
+
+  it('rate follows the painted step while the verdict stays anchored to now', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, getByRole } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    fireEvent.click(getByTestId('maplibre-stub'));
+    expect(getByTestId('rain-inspect')).toHaveTextContent('3.0 mm/h');
+
+    // Scrub to the second step: the tapped cell is dry there, so the rate
+    // drops to 0.0 — but the verdict keeps describing NOW ("Raining now"),
+    // which is the question the chip exists to answer.
+    fireEvent.change(getByRole('slider'), { target: { value: '1' } });
+    const chip = getByTestId('rain-inspect');
+    expect(chip).toHaveTextContent('0.0 mm/h');
+    expect(chip).toHaveTextContent('Raining now');
+  });
+
+  it('a grid refresh never re-opens a dismissed readout', async () => {    let gets = 0;
+    const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === 'HEAD') {
+        // Probe reports a changed file → the refresh re-downloads and the
+        // grid identity actually changes.
+        return new Response(null, { status: 200, headers: { 'Last-Modified': LM_REFRESH_HEADER } });
+      }
+      gets += 1;
+      const body = gets === 1 ? tapFixtureCsv() : DRY_CSV;
+      return new Response(body, {
+        status: 200,
+        headers: { 'Last-Modified': LM_NEW_HEADER, 'Content-Type': 'text/csv' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getByTestId, getByRole, queryByTestId } = renderMap(
+      new QueryClient(),
+      { latitude: 22.3, longitude: 114.2 },
+    );
+
+    await vi.waitFor(() => expect(getByTestId('rain-inspect')).toBeInTheDocument());
+    fireEvent.click(getByRole('button', { name: 'Close rainfall readout' }));
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+
+    // Refresh lands a NEW grid (the dry one — the no-rain chip proves the
+    // transition processed): the dismissed readout must stay closed.
+    fireEvent.click(getByRole('button', { name: 'Refresh gridded nowcast' }));
+    await vi.waitFor(() => {
+      expect(getByTestId('no-rain-chip')).toBeInTheDocument();
+    });
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+  });
+
+  it('a dismissal before the location lands keeps the chip closed', async () => {
+    serve(tapFixtureCsv());
+    const { getByTestId, getByRole, queryByTestId, rerenderWith } = renderMap(new QueryClient());
+
+    await vi.waitFor(() => {
+      expect(getByTestId('maplibre-stub')).toHaveAttribute('data-rainfall-count', '1');
+    });
+    // Tap and close while no location exists yet — the auto-inspect slot
+    // has never fired.
+    fireEvent.click(getByTestId('maplibre-stub'));
+    expect(getByTestId('rain-inspect')).toBeInTheDocument();
+    fireEvent.click(getByRole('button', { name: 'Close rainfall readout' }));
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
+
+    // GPS resolves late: the chip must NOT re-open itself — a dismissal
+    // always wins, whatever order it arrives in.
+    rerenderWith({ latitude: 22.3, longitude: 114.2 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(queryByTestId('rain-inspect')).not.toBeInTheDocument();
   });
 });

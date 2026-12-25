@@ -294,6 +294,31 @@
   height: 100% !important;
 }
 
+/* ── Tap-to-inspect marker + anchored readout (RainfallMapInner) ── */
+/* The dot marker element is handed to MapLibre as a custom element: MapLibre
+   owns its transform/anchor, so only the hit behavior needs help — taps must
+   pass through to the map so tapping the dot re-inspects that spot instead of
+   dead-ending on the indicator. */
+.ww-inspect-marker {
+  pointer-events: none;
+}
+
+/* MapLibre's popup ships a white card + pointer tip; the callout chip carries
+   its own theme-aware surface, so the default chrome is stripped and the
+   popup is lifted above the map's corner chips (z-400) for the rare overlap. */
+.ww-inspect-popup .maplibregl-popup-content {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.ww-inspect-popup .maplibregl-popup-tip {
+  display: none;
+}
+.ww-inspect-popup {
+  z-index: 500;
+}
+
 /* Pagination renders OUTSIDE the swiper (into #swiper-mobile-deck-pagination
    in src/pages/Index.tsx). Neutralize swiper's default absolute positioning
    so bullets flow inline with the chevron hint instead of overlapping card

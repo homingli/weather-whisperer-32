@@ -6,11 +6,12 @@ import { fetchLocalRainNowcast, localNowcastQueryKey } from '@/lib/nowcastLocal'
 
 /**
  * Auto-load the district-scale rain nowcast (nowcastLocal.ts) for the
- * selected city. The gridded nowcast used to be opt-in — the rain map's
- * "Load Map" button — because the source CSV is ~2.7 MB; the KB-sized crop
+ * selected city. The full-domain source CSV is ~2.7 MB; the KB-sized crop
  * makes district-accurate 0–2 h rain affordable for every in-region session,
  * so this hook arms a fetch after first paint + idle and keeps it fresh on
- * the same 15-min TTL cadence as the map's query.
+ * the same 15-min TTL cadence as the map's query. (The map itself fetches
+ * the full domain — mode=full streams only value>0 rows — but the banner
+ * keeps the crop for its KB-sized first paint.)
  *
  * Failure is silent by design: no cache entry → the rain-start banner runs
  * on Open-Meteo / the full-domain grid exactly as before the auto-load
