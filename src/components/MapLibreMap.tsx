@@ -1,6 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { ReactNode } from 'react';
 import * as maplibregl from 'maplibre-gl';
-import type { ErrorEvent as MapLibreErrorEvent, Map } from 'maplibre-gl';
+import type { ErrorEvent as MapLibreErrorEvent, Map, MapMouseEvent } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
@@ -76,15 +78,27 @@ export interface MapLibreMapProps {
   dark: boolean;
   ariaLabel: string;
   marker?: [number, number];
+  /** Tap-to-inspect anchor: [lng, lat] of the inspected spot, absent when no
+   *  inspection is open. Paints one dot marker at the point with the readout
+   *  popup anchored above it; a changed coordinate MOVES the same pair, so
+   *  a new tap can never leave the old indicator behind. */
+  inspectMarker?: [number, number];
+  /** Readout rendered into the popup anchored above `inspectMarker`, portaled
+   *  so context (language, minute ticks) keeps flowing from the parent tree. */
+  inspectCallout?: ReactNode;
   rainfall?: RainfallFeatureCollection;
   wms?: { url: string; layer: string; style: string; time: string; opacity: number; nonce: number };
   onMap?: (map: Map | null) => void;
+  /** Map tap/click (no drag): delivers [lng, lat] of the tapped point.
+   *  MapLibre's 'click' only fires when the pointer didn't move enough to
+   *  count as a pan, so scrubbing the view never spams it. */
+  onMapClick?: (lng: number, lat: number) => void;
   onOverlayLoading?: () => void;
   onOverlayLoaded?: () => void;
   onOverlayError?: () => void;
 }
 
-export function MapLibreMap({ center, zoom, minZoom, maxZoom, dark, ariaLabel, interactive = true, marker, rainfall, wms, onMap, onOverlayLoading, onOverlayLoaded, onOverlayError }: MapLibreMapProps) {
+export function MapLibreMap({ center, zoom, minZoom, maxZoom, dark, ariaLabel, interactive = true, marker, inspectMarker, inspectCallout, rainfall, wms, onMap, onMapClick, onOverlayLoading, onOverlayLoaded, onOverlayError }: MapLibreMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
@@ -164,6 +178,99 @@ export function MapLibreMap({ center, zoom, minZoom, maxZoom, dark, ariaLabel, i
     markerRef.current = new maplibregl.Marker({ color: '#2563eb' }).setLngLat(marker).addTo(map);
   }, [marker]);
 
+  // ── Tap-to-inspect: one dot marker + one readout popup, anchored together ──
+  // The two DOM nodes below are created once per component instance and handed
+  // to MapLibre as custom elements, while React portals paint their contents —
+  // so the callout keeps re-rendering (language, minute ticks) inside a node
+  // MapLibre positions. Lifecycle: a coordinate change re-anchors the SAME
+  // pair (a new tap moves the indicator; the old position cannot linger), an
+  // absent inspectMarker removes both, and a theme rebuild re-creates them on
+  // the replacement map. The popup keeps MapLibre's default autoPan so a tap
+  // near an edge nudges the view instead of clipping the readout.
+  const [inspectIconEl] = useState(() => document.createElement('div'));
+  const [inspectCalloutEl] = useState(() => document.createElement('div'));
+  const inspectMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const inspectPopupRef = useRef<maplibregl.Popup | null>(null);
+  // The map instance the current pair is attached to — a stale pair must be
+  // torn down before re-anchoring on a rebuilt map.
+  const inspectPairMapRef = useRef<Map | null>(null);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (inspectPairMapRef.current !== map) {
+      inspectMarkerRef.current?.remove();
+      inspectPopupRef.current?.remove();
+      inspectMarkerRef.current = null;
+      inspectPopupRef.current = null;
+      inspectPairMapRef.current = null;
+    }
+    if (!inspectMarker) {
+      if (inspectPairMapRef.current) {
+        inspectMarkerRef.current?.remove();
+        inspectPopupRef.current?.remove();
+        inspectMarkerRef.current = null;
+        inspectPopupRef.current = null;
+        inspectPairMapRef.current = null;
+      }
+      return;
+    }
+    if (!inspectMarkerRef.current) {
+      inspectIconEl.className = 'ww-inspect-marker';
+      inspectMarkerRef.current = new maplibregl.Marker({ element: inspectIconEl })
+        .setLngLat(inspectMarker)
+        .addTo(map);
+      inspectPopupRef.current = new maplibregl.Popup({
+        // Map taps are the "new point" gesture, the chip's own button closes:
+        // neither MapLibre default (closeOnClick, closeButton) may interfere.
+        // focusAfterOpen would yank focus to the popup on every tap.
+        closeButton: false,
+        closeOnClick: false,
+        focusAfterOpen: false,
+        anchor: 'bottom',
+        offset: 18,
+        maxWidth: '320px',
+        className: 'ww-inspect-popup',
+      })
+        .setLngLat(inspectMarker)
+        .setDOMContent(inspectCalloutEl)
+        .addTo(map);
+      inspectPairMapRef.current = map;
+    } else {
+      inspectMarkerRef.current.setLngLat(inspectMarker);
+      inspectPopupRef.current?.setLngLat(inspectMarker);
+    }
+  }, [inspectMarker, dark, inspectIconEl, inspectCalloutEl]);
+
+  // The readout is UI, not map surface: a tap on it (close button, text)
+  // must not fall through MapLibre's container-level click listener as a
+  // new inspect point. React-level stopPropagation fires too late — the
+  // native event has already crossed the map container by the time React's
+  // root listener sees it — so this stops the NATIVE event at the popup's
+  // content node.
+  useEffect(() => {
+    const stop = (event: Event) => event.stopPropagation();
+    inspectCalloutEl.addEventListener('click', stop);
+    return () => inspectCalloutEl.removeEventListener('click', stop);
+  }, [inspectCalloutEl]);
+
+  // Click handler lives in a ref so a changing callback identity doesn't
+  // detach/reattach the listener on every parent render; the effect keyed
+  // on `dark` re-attaches it to the map instance the theme rebuild made.
+  const onMapClickRef = useRef(onMapClick);
+  useEffect(() => {
+    onMapClickRef.current = onMapClick;
+  });
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !onMapClick) return;
+    const handler = (event: MapMouseEvent) => onMapClickRef.current?.(event.lngLat.lng, event.lngLat.lat);
+    map.on('click', handler);
+    return () => {
+      map.off('click', handler);
+    };
+  }, [onMapClick, dark]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -223,5 +330,20 @@ export function MapLibreMap({ center, zoom, minZoom, maxZoom, dark, ariaLabel, i
     };
   }, [wms, dark, onOverlayLoading, onOverlayLoaded, onOverlayError]);
 
-  return <div ref={containerRef} role="application" aria-label={ariaLabel} className="w-full h-full" />;
+  return (
+    <>
+      {/* Portal targets for the tap-to-inspect pair: these exact nodes are
+          attached to the map by Marker/Popup above, and the portals keep
+          their contents React-managed. */}
+      {createPortal(
+        <span aria-hidden="true" className="pointer-events-none relative block h-4 w-4">
+          <span className="absolute inset-0 animate-ping rounded-full bg-primary/40" />
+          <span className="absolute inset-[3px] rounded-full border-2 border-white bg-primary shadow-md" />
+        </span>,
+        inspectIconEl,
+      )}
+      {createPortal(inspectCallout, inspectCalloutEl)}
+      <div ref={containerRef} role="application" aria-label={ariaLabel} className="w-full h-full" />
+    </>
+  );
 }

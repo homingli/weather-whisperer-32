@@ -67,8 +67,8 @@ const report = (observer: Recorded, isIntersecting: boolean) =>
 
 describe('RainfallMap mount gate', () => {
   beforeEach(() => {
-    // Fresh cache: the shell skips the "Load Map" prompt and hands the cached
-    // rows straight to the inner map, so only the gate can hold it back.
+    // Fresh cache: the shell hands the cached rows straight to the inner map,
+    // so only the gate can hold it back.
     writeNowcastCache(
       [{ endTime: '2026-12-13 08:00', lat: 22.3, lon: 114.17, value: 1.5 }],
       '2026-12-13 08:00',
@@ -145,28 +145,60 @@ describe('RainfallMap mount gate', () => {
     expect(await screen.findByTestId('rainfall-map-inner')).toBeInTheDocument();
     expect(observers).toHaveLength(0);
   });
+});
 
-  it('keeps the "Load Map" prompt when there is no cached nowcast', async () => {
-    // The prompt is not gated: it renders exactly as before the gate existed.
-    stubIntersectionObserver();
+describe('RainfallMap auto-load (no "Load Map" prompt)', () => {
+  afterEach(() => {
     window.localStorage.clear();
-    renderMap();
-    await settle();
-
-    expect(screen.getByRole('button', { name: /load map/i })).toBeInTheDocument();
-    expect(screen.queryByTestId('rainfall-map-inner')).not.toBeInTheDocument();
   });
 
-  it('mounts the inner map on a "Load Map" tap even while mount is false', async () => {
-    // Keyboard and screen-reader navigation can activate the button on the
-    // off-screen slide before any deck transition opened the gate. An
-    // explicit request must not be answered with the empty placeholder.
+  it('renders the inner with no cache and no prompt', async () => {
+    // The prompt gated a ~2.7 MB raw CSV; the function now streams only
+    // value>0 rows (KB-sized when dry) and the 15-min localStorage cache +
+    // HEAD probe make repeat opens instant, so the map auto-loads like the
+    // MSC map does. The inner takes over loading/fallback states.
     window.localStorage.clear();
-    renderMap(false);
-    await settle();
-
-    await userEvent.click(screen.getByRole('button', { name: /load map/i }));
+    render(
+      <LanguageProvider>
+        <RainfallMap mount={true} />
+      </LanguageProvider>,
+    );
 
     expect(await screen.findByTestId('rainfall-map-inner')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /load map/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps the shell map area swipeable (no-swipe arrives with the live map)', async () => {
+    // The shell must not re-introduce the deck-swipe trap: Swiper's
+    // noSwipingSelector matches ANCESTORS, so a shell-level `no-swipe` would
+    // defeat the inner's deliberate swipeable-during-load window — a slow
+    // download would lock the user onto the slide. The inner is mocked here,
+    // so absence at shell level is the whole assertion.
+    window.localStorage.clear();
+    const { container } = render(
+      <LanguageProvider>
+        <RainfallMap mount={true} />
+      </LanguageProvider>,
+    );
+    await settle();
+
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).not.toBeInTheDocument();
+  });
+
+  it('shell stays swipeable even on a fresh cache hit', async () => {
+    // Same ancestor-matching hazard as above, on the cache-hit path.
+    writeNowcastCache(
+      [{ endTime: '2026-12-13 08:00', lat: 22.3, lon: 114.17, value: 1.5 }],
+      '2026-12-13 08:00',
+      0,
+    );
+    const { container } = render(
+      <LanguageProvider>
+        <RainfallMap mount={true} />
+      </LanguageProvider>,
+    );
+    await settle();
+
+    expect(container.querySelector('.rainfall-map-area.no-swipe')).not.toBeInTheDocument();
   });
 });

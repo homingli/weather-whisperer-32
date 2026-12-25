@@ -294,6 +294,31 @@
   height: 100% !important;
 }
 
+/* ── Tap-to-inspect marker + anchored readout (RainfallMapInner) ── */
+/* The dot marker element is handed to MapLibre as a custom element: MapLibre
+   owns its transform/anchor, so only the hit behavior needs help — taps must
+   pass through to the map so tapping the dot re-inspects that spot instead of
+   dead-ending on the indicator. */
+.ww-inspect-marker {
+  pointer-events: none;
+}
+
+/* MapLibre's popup ships a white card + pointer tip; the callout chip carries
+   its own theme-aware surface, so the default chrome is stripped and the
+   popup is lifted above the map's corner chips (z-400) for the rare overlap. */
+.ww-inspect-popup .maplibregl-popup-content {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.ww-inspect-popup .maplibregl-popup-tip {
+  display: none;
+}
+.ww-inspect-popup {
+  z-index: 500;
+}
+
 /* Pagination renders OUTSIDE the swiper (into #swiper-mobile-deck-pagination
    in src/pages/Index.tsx). Neutralize swiper's default absolute positioning
    so bullets flow inline with the chevron hint instead of overlapping card
@@ -341,6 +366,49 @@
   width: 33.333%;
   background-color: hsl(var(--primary) / 0.7);
   animation: progress-indeterminate 1.4s ease-in-out infinite;
+}
+
+/* ── Nowcast step slider (NowcastTimelineBar) ── */
+/* appearance-none strips the NATIVE track AND thumb in WebKit/Chromium, and
+   no thumb rule existed before, so the range input painted as a bare strip
+   with no position indicator. The input element itself is the hit area
+   (44px on phones — the sole step selector below sm — 24px on sm+, both
+   above the WCAG 2.5.8 24px floor); the visible track is a 6px pill drawn
+   by the track pseudo-elements, centered inside it. */
+.nowcast-slider {
+  background: transparent;
+}
+.nowcast-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: hsl(var(--muted));
+}
+.nowcast-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  /* (track 6px − thumb 16px) / 2 centers the thumb on the track. */
+  margin-top: -5px;
+  height: 16px;
+  width: 16px;
+  border: none;
+  border-radius: 9999px;
+  background: hsl(var(--primary));
+  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.25);
+  cursor: pointer;
+}
+.nowcast-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: hsl(var(--muted));
+}
+.nowcast-slider::-moz-range-thumb {
+  height: 16px;
+  width: 16px;
+  border: none;
+  border-radius: 9999px;
+  background: hsl(var(--primary));
+  box-shadow: 0 1px 2px hsl(var(--foreground) / 0.25);
+  cursor: pointer;
 }
 
 /* ── Reduced-motion overrides (WCAG 2.3.3) ────────────────────────── */

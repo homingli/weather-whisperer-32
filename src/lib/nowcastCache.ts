@@ -79,8 +79,17 @@ function isValidRow(r: unknown): r is CellRow {
  * Read the cached nowcast snapshot, or null if absent / stale / corrupt /
  * version-mismatched. Returns the **decompressed** rain-only rows so the
  * caller can go straight to `buildRainGrid`.
+ *
+ * `allowStale` (RainfallMap's mount-time seed): an expired snapshot still
+ * returns while it is within NOWCAST_STALE_FALLBACK_MAX_MS. React Query
+ * seeds it as initialData (initialDataUpdatedAt = cachedAt marks it stale),
+ * so a healthy network refreshes it silently on mount, and a FAILED refresh
+ * degrades to the stale pill over real hours-old data instead of a blocking
+ * error overlay — a load "error" only when there is genuinely nothing to
+ * show. Beyond the max age the snapshot's step horizon is entirely past and
+ * it drops (the error overlay is then the honest state).
  */
-export function readNowcastCache(): NowcastCacheRead | null {
+export function readNowcastCache(opts?: { allowStale?: boolean }): NowcastCacheRead | null {
   if (typeof window === 'undefined') return null;
   const raw = window.localStorage.getItem(STORAGE_KEYS.NOWCAST_CACHE);
   if (!raw) return null;
@@ -94,9 +103,13 @@ export function readNowcastCache(): NowcastCacheRead | null {
       logWarn('[nowcastCache] dropped: missing cachedAt or rowsJson');
       return null;
     }
-    if (Date.now() - parsed.cachedAt > TIMING.NOWCAST_CACHE_TTL_MS) {
-      // Stale. Don't log — the user just navigated back after a while.
-      return null;
+    const age = Date.now() - parsed.cachedAt;
+    if (age > TIMING.NOWCAST_CACHE_TTL_MS) {
+      if (!opts?.allowStale) {
+        // Stale. Don't log — the user just navigated back after a while.
+        return null;
+      }
+      if (age > TIMING.NOWCAST_STALE_FALLBACK_MAX_MS) return null;
     }
     // LZString.decompress returns '' for both empty input and corrupt
     // (non-LZString) input — exactly the signal we want to bail on.

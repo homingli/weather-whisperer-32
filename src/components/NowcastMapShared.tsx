@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertCircle, RefreshCw, Play, Pause, Layers } from 'lucide-react';
+import { AlertCircle, RefreshCw, Play, Pause, Layers, ChevronUp, ChevronDown } from 'lucide-react';
 import { useLanguage, formatString } from '@/contexts/LanguageContext';
 
 /**
@@ -17,8 +18,25 @@ export interface UserLocation {
 }
 
 /**
- * Step-control bar under the map header: play/pause, active step time,
- * range slider and the horizontally-scrolling step-label row.
+ * Floating nowcast timeline panel: play/pause, active step time, range
+ * slider and — on sm+ viewports — the horizontally-scrolling step-label
+ * row, all inside one glass panel.
+ *
+ * Placement contract: the caller anchors this INSIDE the map area, in a
+ * bottom-left stack (absolute bottom-13 sm:bottom-4 left-4 right-4,
+ * pointer-events-none) above the collapsed legend pill — bottom-13 clears
+ * the legend on phone widths where the full-size panel would overlap it;
+ * sm+ has the width to sit at the corner. The container lets empty margins
+ * pass taps through to the map; this root opts back in for its controls.
+ * (This used to be a full-width strip above the map costing it ~60-84px of
+ * permanent height; the panel floats so the map keeps the space — user
+ * decision 2026-12-25 — and the data-state chips render above it in the
+ * same stack instead of fighting for the corner.)
+ *
+ * Mobile compacts to play + time + slider: every pixel here is a pixel
+ * taken from the map, which is the slide's whole point. The label row is
+ * dropped below sm because the slider already IS the step selector —
+ * 6-13 steps across a full-width thumb track are tap-precise.
  *
  * `trailing` carries source-specific bits into the time readout (MSC shows
  * the Vancouver timezone abbreviation next to its step time).
@@ -40,55 +58,66 @@ export function NowcastTimelineBar({
 }) {
   const { t } = useLanguage();
   return (
-    <div className="px-6 py-5 bg-background/50 border-b border-border/50 flex flex-row items-center gap-4 sm:gap-6">
-      <div className="flex items-center gap-3">
+    <div
+      data-swiper-no-swipe
+      className="pointer-events-auto w-full max-w-[24rem] rounded-lg border border-border/50 bg-background/90 backdrop-blur-xs shadow-xs px-3 py-2 flex flex-col gap-1"
+    >
+      <div className="flex items-center gap-2.5">
         <button
           onClick={onTogglePlay}
-          className="p-2.5 bg-primary text-primary-foreground rounded-full hover:bg-primary/90 transition-colors shadow-xs"
+          // 44×44 tap target per the repo's WCAG convention (matches the
+          // map's basemap/refresh controls); inline-flex + justify-center
+          // keeps the small icon centered in the box.
+          className="inline-flex shrink-0 items-center justify-center min-h-11 min-w-11 bg-primary text-primary-foreground rounded-full hover:bg-primary/90 transition-colors shadow-xs"
           title={isPlaying ? t('nowcast.pause') : t('nowcast.play')}
           aria-label={isPlaying ? t('nowcast.pause') : t('nowcast.play')}
         >
           {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
         </button>
-        <div className="flex flex-col min-w-[80px]">
-          <span className="text-xs text-muted-foreground uppercase font-semibold tracking-wider">{t('nowcast.forecastStep')}</span>
-          <span className="text-lg font-bold text-foreground">
-            {stepTimes[activeStepIndex]}
-            {trailing}
-          </span>
-        </div>
+        <span className="text-lg font-bold text-foreground whitespace-nowrap tabular-nums">
+          {stepTimes[activeStepIndex]}
+          {trailing}
+        </span>
       </div>
 
-      <div className="flex-1 min-w-0 w-full flex flex-col gap-2">
-        <input
-          type="range"
-          min={0}
-          max={stepTimes.length - 1}
-          value={activeStepIndex}
-          onChange={(e) => onSelectStep(parseInt(e.target.value))}
-          className="w-full h-2 bg-muted rounded-lg appearance-none cursor-pointer accent-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-          aria-label={t('nowcast.slider')}
-        />
-        {/* Step labels: many GeoMet/HKO steps overflow a 375-440 px card,
-            so the row scrolls horizontally (hidden scrollbar) instead of
-            clipping against the card's overflow-x:hidden. w-max keeps the
-            flex content sized to the buttons; min-w-full + justify-between
-            spread a small step count across the full width. */}
-        <div className="overflow-x-auto text-xs font-semibold text-muted-foreground -mx-1 px-1 scrollbar-none [&::-webkit-scrollbar]:hidden">
-          <div className="flex w-max min-w-full items-center justify-between gap-x-1">
-          {stepTimes.map((time, index) => (
-            <button
-              key={index}
-              onClick={() => onSelectStep(index)}
-              aria-current={index === activeStepIndex ? 'true' : undefined}
-              className={`px-2 py-1 whitespace-nowrap min-h-6 rounded hover:text-primary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
-                index === activeStepIndex ? 'text-primary font-bold' : ''
-              }`}
-            >
-              {time}
-            </button>
-          ))}
-          </div>
+      <input
+        type="range"
+        min={0}
+        max={stepTimes.length - 1}
+        value={activeStepIndex}
+        onChange={(e) => onSelectStep(parseInt(e.target.value))}
+        /* The input is the hit area — 44px on phones, where this slider is
+           the sole step selector once the label row hides (24px on sm+,
+           both above WCAG 2.5.8's floor); the .nowcast-slider CSS draws
+           the 6px track pill and the primary thumb inside it. */
+        className="nowcast-slider w-full h-11 sm:h-6 rounded-lg appearance-none cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        aria-label={t('nowcast.slider')}
+        /* Screen readers announce the step TIME, not a bare index — the
+           label row (sm+) is display:none on phones, so this is the only
+           time-labeled step navigation a mobile SR user gets. */
+        aria-valuetext={stepTimes[activeStepIndex]}
+      />
+      {/* Step labels, sm+ only (mobile relies on the slider — see the
+          component comment). Many GeoMet/HKO steps overflow the panel, so
+          the row scrolls horizontally (hidden scrollbar) instead of
+          clipping. w-max keeps the flex content sized to the buttons;
+          min-w-full + justify-between spread a small step count across the
+          full width. The panel root already carries data-swiper-no-swipe,
+          so this scroll is never hijacked into a deck swipe. */}
+      <div className="hidden sm:block overflow-x-auto text-xs font-semibold text-muted-foreground -mx-1 px-1 scrollbar-none [&::-webkit-scrollbar]:hidden">
+        <div className="flex w-max min-w-full items-center justify-between gap-x-1">
+        {stepTimes.map((time, index) => (
+          <button
+            key={index}
+            onClick={() => onSelectStep(index)}
+            aria-current={index === activeStepIndex ? 'true' : undefined}
+            className={`px-2 py-1 whitespace-nowrap min-h-6 rounded hover:text-primary transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
+              index === activeStepIndex ? 'text-primary font-bold' : ''
+            }`}
+          >
+            {time}
+          </button>
+        ))}
         </div>
       </div>
     </div>
@@ -226,14 +255,58 @@ export function StaleErrorPill({
 }
 
 /**
- * Compact legend card pinned bottom-right. Bands arrive pre-localized as
- * {color, label} — each map maps its own band table (HKO mm bands vs MSC's
- * i18n intensity keys).
+ * Legend pinned bottom-right at the same anchor the old always-expanded card
+ * used, in two states:
+ *
+ * Collapsed (default): one horizontal band strip — the gradient IS the
+ * preview, so the labeled card only takes map space when asked for. On a
+ * 375 px phone the old 6-7 row card covered ~40% of the map width; the pill
+ * leaves the viewport to the rain cells, which is the pane's whole point.
+ * 44px tap target per the repo's WCAG convention.
+ *
+ * Expanded: the previous labeled card, with the title row as the collapse
+ * control (anchored bottom, so it grows upward into the map).
+ *
+ * Bands arrive pre-localized as {color, label} — each map maps its own band
+ * table (HKO mm bands vs MSC's i18n intensity keys).
  */
 export function MapLegend({ title, bands }: { title: string; bands: readonly { color: string; label: string }[] }) {
+  const { t } = useLanguage();
+  const [expanded, setExpanded] = useState(false);
+
+  if (!expanded) {
+    return (
+      <button
+        type="button"
+        onClick={() => setExpanded(true)}
+        aria-expanded={false}
+        aria-label={formatString(t('nowcast.legendShow'), title)}
+        className="absolute bottom-4 right-4 z-400 inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-background/90 px-2.5 shadow-xs backdrop-blur-xs transition-colors hover:bg-muted/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        {/* The band strip itself: one segment per band, equal flex widths —
+            a color ramp, not a data readout, so labels live in the expand. */}
+        <span className="flex h-2.5 w-24 overflow-hidden rounded-sm" aria-hidden="true">
+          {bands.map(({ color }) => (
+            <span key={color} className="flex-1" style={{ backgroundColor: color }} />
+          ))}
+        </span>
+        <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </button>
+    );
+  }
+
   return (
-    <div className="absolute bottom-4 right-4 z-400 bg-background/90 backdrop-blur-xs p-3 rounded-lg border border-border shadow-lg text-xs">
-      <div className="font-semibold mb-2">{title}</div>
+    <div className="absolute bottom-4 right-4 z-400 rounded-lg border border-border bg-background/90 p-3 shadow-lg backdrop-blur-xs text-xs">
+      <button
+        type="button"
+        onClick={() => setExpanded(false)}
+        aria-expanded={true}
+        aria-label={formatString(t('nowcast.legendHide'), title)}
+        className="mb-2 flex min-h-11 w-full items-center justify-between gap-6 rounded hover:bg-muted/50 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        <span className="font-semibold">{title}</span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </button>
       <div className="flex flex-col gap-1.5">
         {bands.map(({ color, label }) => (
           <div key={color} className="flex items-center gap-2">

@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // vi.hoisted so the vi.mock factories below (evaluated during import
 // hoisting) can reference the fakes, and the test body can assert on the
 // constructed instances.
-const { FakeMap, FakeMarker, instances } = vi.hoisted(() => {
+const { FakeMap, FakeMarker, FakePopup, instances, markers, popups } = vi.hoisted(() => {
   interface FakeMapOptions {
     center: [number, number];
     zoom: number;
@@ -115,23 +115,74 @@ const { FakeMap, FakeMarker, instances } = vi.hoisted(() => {
   }
 
   class FakeMarker {
-    setLngLat() {
+    options: { element?: HTMLElement } | undefined;
+    lngLat: [number, number] | null = null;
+    addedTo: unknown = null;
+    removed = false;
+    constructor(options?: { element?: HTMLElement }) {
+      this.options = options;
+      registry.markers.push(this);
+    }
+    setLngLat(lngLat: [number, number]) {
+      this.lngLat = lngLat;
       return this;
     }
-    addTo() {
+    addTo(map: unknown) {
+      this.addedTo = map;
       return this;
     }
-    remove() {}
+    remove() {
+      this.removed = true;
+    }
   }
 
-  const registry = { instances: [] as unknown[] };
-  return { FakeMap, FakeMarker, instances: registry.instances };
+  class FakePopup {
+    options: Record<string, unknown>;
+    lngLat: [number, number] | null = null;
+    content: Node | null = null;
+    addedTo: unknown = null;
+    removed = false;
+    constructor(options: Record<string, unknown>) {
+      this.options = options;
+      registry.popups.push(this);
+    }
+    setLngLat(lngLat: [number, number]) {
+      this.lngLat = lngLat;
+      return this;
+    }
+    setDOMContent(content: Node) {
+      this.content = content;
+      return this;
+    }
+    addTo(map: unknown) {
+      this.addedTo = map;
+      return this;
+    }
+    remove() {
+      this.removed = true;
+    }
+  }
+
+  const registry = {
+    instances: [] as unknown[],
+    markers: [] as unknown[],
+    popups: [] as unknown[],
+  };
+  return {
+    FakeMap,
+    FakeMarker,
+    FakePopup,
+    instances: registry.instances,
+    markers: registry.markers,
+    popups: registry.popups,
+  };
 });
 
 vi.mock('maplibre-gl', () => ({
   setWorkerUrl: () => {},
   Map: FakeMap,
   Marker: FakeMarker,
+  Popup: FakePopup,
   NavigationControl: class {},
 }));
 
@@ -249,5 +300,71 @@ describe('MapLibreMap rainfall overlay wiring', () => {
     rerender(<MapLibreMap {...baseProps} rainfall={undefined} />);
     expect(map.getSource('hko-rainfall')).toBeNull();
     expect(map.getLayer('hko-rainfall')).toBeFalsy();
+  });
+});
+
+// Wiring guard for the tap-to-inspect pair: the dot marker and its anchored
+// readout popup must behave as ONE indicator — created together, re-anchored
+// in place on a new tap (nothing accumulates), removed together on close,
+// and re-created on the replacement map after a theme rebuild.
+describe('MapLibreMap tap-to-inspect marker wiring', () => {
+  beforeEach(() => {
+    instances.length = 0;
+    markers.length = 0;
+    popups.length = 0;
+  });
+
+  it('inspectMarker renders one marker + one popup at the point, with the callout portaled in', () => {
+    render(
+      <MapLibreMap {...baseProps} inspectMarker={[114.2, 22.3]} inspectCallout={<span>readout</span>} />,
+    );
+
+    expect(markers).toHaveLength(1);
+    const marker = markers[0] as InstanceType<typeof FakeMarker>;
+    expect(marker.lngLat).toEqual([114.2, 22.3]);
+    expect(marker.addedTo).toBe(asMap(instances[0]));
+
+    expect(popups).toHaveLength(1);
+    const popup = popups[0] as InstanceType<typeof FakePopup>;
+    expect(popup.lngLat).toEqual([114.2, 22.3]);
+    expect(popup.addedTo).toBe(asMap(instances[0]));
+    // Map taps are the new-point gesture and the chip has its own close
+    // button: neither MapLibre default may interfere.
+    expect(popup.options.closeOnClick).toBe(false);
+    expect(popup.options.closeButton).toBe(false);
+    // The portal has flushed the callout into the popup's content node.
+    expect(popup.content?.textContent).toContain('readout');
+  });
+
+  it('a changed coordinate moves the SAME pair — the old indicator is gone', () => {
+    const { rerender } = render(<MapLibreMap {...baseProps} inspectMarker={[114.2, 22.3]} />);
+    rerender(<MapLibreMap {...baseProps} inspectMarker={[113.5, 22.9]} />);
+
+    expect(markers).toHaveLength(1);
+    expect((markers[0] as InstanceType<typeof FakeMarker>).lngLat).toEqual([113.5, 22.9]);
+    expect(popups).toHaveLength(1);
+    expect((popups[0] as InstanceType<typeof FakePopup>).lngLat).toEqual([113.5, 22.9]);
+  });
+
+  it('closing (inspectMarker unset) removes both halves of the indicator', () => {
+    const { rerender } = render(<MapLibreMap {...baseProps} inspectMarker={[114.2, 22.3]} />);
+    rerender(<MapLibreMap {...baseProps} />);
+
+    expect((markers[0] as InstanceType<typeof FakeMarker>).removed).toBe(true);
+    expect((popups[0] as InstanceType<typeof FakePopup>).removed).toBe(true);
+  });
+
+  it('a theme rebuild re-creates the pair on the replacement map at the same spot', () => {
+    const { rerender } = render(<MapLibreMap {...baseProps} inspectMarker={[114.2, 22.3]} />);
+    rerender(<MapLibreMap {...baseProps} dark inspectMarker={[114.2, 22.3]} />);
+
+    expect(instances).toHaveLength(2);
+    // The stale pair died with the outgoing map...
+    expect((markers[0] as InstanceType<typeof FakeMarker>).removed).toBe(true);
+    expect((popups[0] as InstanceType<typeof FakePopup>).removed).toBe(true);
+    // ...and the rebuilt map carries the indicator at the unchanged point.
+    expect((markers[1] as InstanceType<typeof FakeMarker>).addedTo).toBe(asMap(instances[1]));
+    expect((markers[1] as InstanceType<typeof FakeMarker>).lngLat).toEqual([114.2, 22.3]);
+    expect((popups[1] as InstanceType<typeof FakePopup>).addedTo).toBe(asMap(instances[1]));
   });
 });

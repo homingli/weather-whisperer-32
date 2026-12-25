@@ -1,12 +1,14 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CloudRain, RefreshCw } from 'lucide-react';
+import { CloudRain, RefreshCw, Umbrella, X } from 'lucide-react';
 import { useLanguage, formatString } from '@/contexts/LanguageContext';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { PRD_BOUNDS } from '@/lib/hko-weather';
 import { TIMING } from '@/lib/constants';
 import { parseRainfallCSVText, buildRainGrid, type RainGrid } from '@/lib/rainfallGrid';
 import { RAINFALL_BANDS } from '@/lib/rainfallBands';
+import { inspectRainCell, type RainCellInspection } from '@/lib/rainfallInspect';
 import { scheduleCacheWrite, touchNowcastCache, type NowcastCacheRead } from '@/lib/nowcastCache';
 import { isNativePlatform, nativeHttpGetText } from '@/lib/native-http';
 import { MapLibreMap } from './MapLibreMap';
@@ -36,24 +38,6 @@ interface NowcastResult {
 // useBasemapDark) but the switch button lets the user flip it
 // independently. Tile keys are stable across the theme switch so the
 // layer component remounts and fetches the new tile set on each toggle.
-
-// Convert a grid extent into a {minLat, maxLat, minLon, maxLon} bounds object
-// for the viewport-fit effect. The grid is bounded by the first/last observed
-// cell centers; we expand by half a cell using the spacing between the two
-// outermost centers so the fit bounds the actual painted extent.
-function gridBounds(grid: RainGrid): { minLat: number; maxLat: number; minLon: number; maxLon: number } {
-  const { rows, cols, cellLats, cellLons } = grid;
-  const halfLatSouth = rows >= 2 ? (cellLats[0] - cellLats[1]) / 2 : 0.009;
-  const halfLatNorth = rows >= 2 ? (cellLats[rows - 1] - cellLats[rows - 2]) / 2 : 0.009;
-  const halfLonWest = cols >= 2 ? (cellLons[0] - cellLons[1]) / 2 : 0.0095;
-  const halfLonEast = cols >= 2 ? (cellLons[cols - 1] - cellLons[cols - 2]) / 2 : 0.0095;
-  return {
-    minLat: cellLats[0] + halfLatSouth,
-    maxLat: cellLats[rows - 1] + halfLatNorth,
-    minLon: cellLons[0] + halfLonWest,
-    maxLon: cellLons[cols - 1] + halfLonEast,
-  };
-}
 
 // total is null when Content-Length is missing (mobile carriers, HTTP/2/3,
 // or the streaming function response, whose length is unknown until the
@@ -87,7 +71,7 @@ const withOneOffParam = (url: string, param: string): string =>
   `${url}${url.includes('?') ? '&' : '?'}${param}=${Date.now()}`;
 
 /** Query cache key, hoisted so queryFn's freshness probe can read the
- * previous result through queryClient.getQueryData. */
+ *  previous result through queryClient.getQueryData. */
 const NOWCAST_QUERY_KEY = ['hkoGriddedRainfallNowcast'] as const;
 
 /** Shared parse→cache→result tail for all three fetch paths (native, stream,
@@ -283,14 +267,17 @@ export default function RainfallMapInner({
   initialNowcast,
 }: {
   userLocation?: UserLocation;
-  /** Cached sparse rows from the 15-min localStorage cache. When present, we
+  /** Cached sparse rows from the 15-min localStorage cache (the shell reads
+   *  fresh first, falling back to a bounded-stale snapshot). When present, we
    *  build the grid once at mount and hand the result to React Query as
    *  initialData so the first render shows the parsed grid with no network
    *  round-trip and no loading state. Carries the source CSV's Last-Modified
-   *  so the first background refetch can HEAD-probe instead of downloading. */
+   *  so the first background refetch can HEAD-probe instead of downloading.
+   *  A stale seed is marked stale via initialDataUpdatedAt (cachedAt), so it
+   *  still refreshes on mount — and a FAILED refresh then degrades to the
+   *  stale pill over real data instead of a blocking error overlay. */
   initialNowcast?: NowcastCacheRead | null;
 }) {
-  const viewportInit = useRef(false);
   const prevUserLoc = useRef<string | null>(null);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
@@ -299,6 +286,9 @@ export default function RainfallMapInner({
   // mode without a sentinel like -1.
   const [bytesReceived, setBytesReceived] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  // Tap-to-inspect: the map coordinate whose cell readout chip is open.
+  // Null = chip closed (initial, dismissed, or no honest cell to describe).
+  const [inspectPoint, setInspectPoint] = useState<{ lat: number; lon: number } | null>(null);
   const { basemapIsDark, toggleBasemap } = useBasemapDark();
 
   // Build the grid from the cached rows once at mount. Memoized on
@@ -339,7 +329,13 @@ export default function RainfallMapInner({
   const minZoom = isMobile ? 8 : 9;
 
   const queryClient = useQueryClient();
-  const { data, error, isLoading, isFetching, refetch } = useQuery({
+  const {
+    data: fullData,
+    error: fullError,
+    isLoading: fullIsLoading,
+    isFetching: fullIsFetching,
+    refetch: fullRefetch,
+  } = useQuery({
     queryKey: NOWCAST_QUERY_KEY,
     queryFn: async ({ signal }) => {
       // Don't pre-seed progress: keep showing the spinner until the first
@@ -383,7 +379,7 @@ export default function RainfallMapInner({
       }, signal);
     },
     // 15-min TTL aligned with the localStorage cache. Within this window
-    // the cached CSV is served as initialData (see below) and React Query
+    // the cached CSV is served as initialData (see above) and React Query
     // considers it fresh — no fetch on mount, on focus, or on reconnect.
     staleTime: TIMING.NOWCAST_CACHE_TTL_MS,
     refetchInterval: (query) => {
@@ -397,8 +393,7 @@ export default function RainfallMapInner({
       // delta goes negative, and query-core's isValidTimeout (>= 0) treats
       // a negative interval as "no timer" — the auto-refresh would
       // silently die for the session on the first failed fetch. Visible
-      // now that the SW no longer masks GET failures. Mirrors
-      // useNowcastAutoLoad.
+      // now that the SW no longer masks GET failures.
       return Math.max(
         cachedAt + TIMING.NOWCAST_CACHE_TTL_MS - Date.now(),
         TIMING.REFETCH_ON_FAILURE_MS,
@@ -414,28 +409,88 @@ export default function RainfallMapInner({
     // One automatic retry on transient failure (cell-edge blip, Vercel edge
     // hiccup). After the retry fails, the query settles into error state
     // and the UI shows the stale-data indicator (previous fetch's grid
-    // still on screen) or the full-screen error overlay (no data).
+    // still on screen) or the full-screen error overlay (no data — cold
+    // visit with no usable cache seed).
     retry: 1,
     retryDelay: 1000,
   });
 
-  const grid = data?.grid ?? null;
+  // Tap-to-inspect coverage: the pane always shows the full published PRD
+  // domain, so the box the readout answers for is PRD_BOUNDS. The wire grid
+  // only carries WET cells, so without this a dry-day tap misses the wet
+  // lattice and the readout silently never renders — inspectRainCell turns
+  // in-box lattice misses into the honest 0.0 mm/h + no-rain answer.
+
+  const grid = fullData?.grid ?? null;
   const stepCount = grid?.stepCount ?? 0;
   const stepTimes = grid?.stepTimes ?? [];
-  const updateTime = data?.updateTime || '';
-  const dataBounds = grid ? gridBounds(grid) : null;
+  const updateTime = fullData?.updateTime || '';
   const rainfallGeoJson = useMemo(
     () => grid ? rainfallGridToGeoJson(grid, activeStepIndex) : undefined,
     [grid, activeStepIndex],
   );
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+
+  // Tap-to-inspect readout, computed here (not in the chip) because the SAME
+  // object gates the on-map indicator: a tap with no honest cell to describe
+  // shows nothing at all, as before. "Now" comes from useMinuteTick (the
+  // render-safe wall clock) so the "in ~N min" phrasing stays honest without
+  // a Date.now() call in a render body; the rate follows the ACTIVE timeline
+  // step — the one the map is painting — while the verdict is always anchored
+  // to now, independent of scrubbing.
+  const now = useMinuteTick();
+  const inspection = useMemo<RainCellInspection | null>(
+    () => (inspectPoint && grid ? inspectRainCell(grid, inspectPoint.lat, inspectPoint.lon, activeStepIndex, language, now, PRD_BOUNDS) : null),
+    [inspectPoint, grid, activeStepIndex, language, now],
+  );
+  const inspectAnchor = inspectPoint && inspection ? inspectPoint : null;
+
+  // Blocking load: nothing renderable yet AND the first fetch is still
+  // loading — the full-screen spinner/progress state. A stale cache seed
+  // counts as renderable data, so a slow network paints hours-old cells
+  // (marked stale) instead of a spinner.
+  const blockingLoad = !fullData && fullIsLoading;
+
+  // Overlay vs pill split: an error with nothing on screen blocks (overlay);
+  // an error with data on screen degrades to the pill so the map stays
+  // interactive. With the bounded-stale seed, the overlay now only shows on
+  // a cold visit (no cache within NOWCAST_STALE_FALLBACK_MAX_MS) whose
+  // fetch also failed.
+  const blockingError = !fullData && !!fullError;
+  const staleError = !!fullData && !!fullError;
 
   // A freshly parsed grid resets the timeline to step 0. Render-phase
   // adjustment on the grid identity (was: effect + synchronous setState).
-  const [lastGrid, setLastGrid] = useState(grid);
+  // The sentinel initial (undefined ≠ null grid) makes a cache-seeded first
+  // render count as an arrival too, so the auto-inspect below fires on
+  // every path the first grid can take.
+  const [lastGrid, setLastGrid] = useState<RainGrid | null | undefined>(undefined);
+  // Auto-inspect runs exactly once per mount — on the first grid arrival OR
+  // the first sighting of a location, whichever happens LAST — opening the
+  // readout on the user's own cell so the pane answers "is it raining HERE"
+  // instead of only a territory-wide picture. Both orders happen in the
+  // wild: a cache-seeded grid beats the geolocation prop, a slow GPS fix
+  // beats a cold fetch. An explicit tap or a dismissal afterwards always
+  // wins — later grid refreshes and location moves never re-open the chip
+  // over a closed one. Dismissal spends the auto-inspect slot too (see
+  // closeInspect): a tap+dismiss that happened before the location resolved
+  // must not be answered by the chip re-opening itself on arrival.
+  const [autoInspected, setAutoInspected] = useState(false);
+  const locKey = userLocation ? `${userLocation.latitude},${userLocation.longitude}` : null;
+  const [lastLocKey, setLastLocKey] = useState<string | null>(null);
+  const tryAutoInspect = () => {
+    if (autoInspected || inspectPoint) return;
+    setAutoInspected(true);
+    setInspectPoint({ lat: userLocation!.latitude, lon: userLocation!.longitude });
+  };
   if (lastGrid !== grid) {
     setLastGrid(grid);
     if (stepCount > 0) setActiveStepIndex(0);
+    if (grid && userLocation) tryAutoInspect();
+  }
+  if (locKey !== lastLocKey) {
+    setLastLocKey(locKey);
+    if (locKey && grid) tryAutoInspect();
   }
 
   useAutoplayStep(isPlaying, stepCount, () => {
@@ -445,40 +500,36 @@ export default function RainfallMapInner({
   // Lock the map while rainfall grid data is still being fetched; unlock once
   // the CSV is parsed and the cells are on screen. This prevents the user from
   // panning/zooming a blank basemap that would mislead them about coverage.
-  // Declared before the viewport effect below consumes mapRef — the compiler
+  // Declared before the camera effect below consumes mapRef — the compiler
   // flags lexical use-before-declaration even inside effect bodies.
-  const { mapRef, handleMapRef } = useMapLockRef(!!data && !isLoading);
+  const { mapRef, handleMapRef } = useMapLockRef(!!fullData);
 
+  // Camera policy: never auto-fit. The map's default camera is already the
+  // HK view at the working zoom (MapLibreMap center/zoom props), and fitting
+  // the grid bounds — the whole PRD domain — yanked the user out to the
+  // region-wide view on every open, and again on every scope flip in the old
+  // crop-first design (the "auto zoom out/zoom in" report). The grid paints
+  // wherever the user is looking; panning is the way to see the rest. Only a
+  // fresh/changed user location moves the camera, and that is a pan to the
+  // working zoom, not a zoom-out.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-
-    const locKey = userLocation ? `${userLocation.latitude},${userLocation.longitude}` : null;
-    const userChanged = locKey && locKey !== prevUserLoc.current;
-
-    if (!viewportInit.current || userChanged) {
-      if (userLocation) {
+    const key = userLocation ? `${userLocation.latitude},${userLocation.longitude}` : null;
+    if (key && key !== prevUserLoc.current && userLocation) {
       map.setCenter([userLocation.longitude, userLocation.latitude]);
       map.setZoom(12);
-        prevUserLoc.current = locKey;
-        viewportInit.current = true;
-      } else if (dataBounds) {
-        map.fitBounds([[dataBounds.minLon, dataBounds.minLat], [dataBounds.maxLon, dataBounds.maxLat]], { padding: 50 });
-        viewportInit.current = true;
-      } else {
-        map.fitBounds([[PRD_BOUNDS.minLon, PRD_BOUNDS.minLat], [PRD_BOUNDS.maxLon, PRD_BOUNDS.maxLat]], { padding: 50 });
-        viewportInit.current = true;
-      }
+      prevUserLoc.current = key;
     }
     // mapRef is a stable ref object from useMapLockRef — listed for the
     // exhaustive-deps check, never changes identity.
-  }, [userLocation, dataBounds, mapRef]);
+  }, [userLocation, mapRef]);
 
-  // Slow-network chip: when the initial fetch takes >10 s, surface a
+  // Slow-network chip: when the blocking load takes >10 s, surface a
   // "Slow connection" message above the determinate bar so the user knows
-  // the spinner isn't stuck. Cleared when isLoading flips false (success
+  // the spinner isn't stuck. Cleared when the load flips false (success
   // OR failure → error overlay / stale indicator takes over).
-  const isSlow = useSlowFlag(isLoading);
+  const isSlow = useSlowFlag(blockingLoad);
 
   // Manual step selection (slider or label click) pauses autoplay, matching
   // the MSC map.
@@ -487,18 +538,26 @@ export default function RainfallMapInner({
     setIsPlaying(false);
   }, []);
 
+  const handleMapClick = useCallback((lng: number, lat: number) => {
+    setInspectPoint({ lat, lon: lng });
+  }, []);
+  const closeInspect = useCallback(() => {
+    setInspectPoint(null);
+    // Dismissal spends the auto-inspect slot: the chip must not re-open
+    // itself when the location resolves after the user closed it.
+    setAutoInspected(true);
+  }, [setAutoInspected]);
+
+  // No-rain chip: valid data arrived but nothing is drawn — either the
+  // payload is dry (grid null) or every cell in the active step is under the
+  // 0.2 mm trace floor (empty feature collection). Without this, both cases
+  // render as a bare basemap that is impossible to tell apart from a fetch
+  // failure. Same pattern as the MSC map's no-precipitation chip.
+  const showNoRainChip = !blockingLoad && !!fullData && !staleError
+    && (!grid || rainfallGeoJson?.features.length === 0);
+
   return (
     <div className="absolute inset-0 flex flex-col">
-      {!isLoading && stepCount > 0 && (
-        <NowcastTimelineBar
-          stepTimes={stepTimes}
-          activeStepIndex={activeStepIndex}
-          isPlaying={isPlaying}
-          onTogglePlay={() => setIsPlaying(!isPlaying)}
-          onSelectStep={selectStep}
-        />
-      )}
-
       {/* Hidden test affordance: lets unit tests verify the grid shape flowing
           into the canvas layer without mounting a real MapLibre map. The shape
           here is the source of truth for the layer's data. */}
@@ -520,18 +579,21 @@ export default function RainfallMapInner({
       {/* flex-1 = fills the remaining height after step controls; the parent
           uses absolute inset-0 to anchor to the outer rain-map-area in
           RainfallMap.tsx, which has explicit height (h-[min(70vh,800px)]
-          min-h-[400px]). no-swipe yields touch events to MapLibre. */}
-      <div className="rainfall-map-area no-swipe relative flex-1 min-h-0 w-full bg-muted/20">
+          min-h-[400px]). no-swipe yields touch events to MapLibre — but only
+          once there is a map to touch: during a blocking load the area stays
+          deck-swipeable, so a slow download can't trap the user on this
+          slide. */}
+      <div className={`rainfall-map-area relative flex-1 min-h-0 w-full bg-muted/20${blockingLoad ? '' : ' no-swipe'}`}>
         <MapTopRightControls
           time={updateTime ? formatString(t('nowcast.updated'), updateTime) : undefined}
           basemapIsDark={basemapIsDark}
           onToggleBasemap={toggleBasemap}
-          onRefresh={() => refetch()}
-          refreshDisabled={isFetching}
-          refreshSpinning={isFetching}
+          onRefresh={() => void fullRefetch()}
+          refreshDisabled={fullIsFetching}
+          refreshSpinning={fullIsFetching}
         />
-        {/* First load: spinner → determinate bar OR indeterminate animation */}
-        {isLoading && (
+        {/* First load: spinner → determinate bar OR indeterminate animation. */}
+        {blockingLoad && (
           <div className="absolute inset-0 z-1001 flex items-center justify-center bg-background/50 backdrop-blur-xs">
             {isSlow && <SlowChip />}
             {downloadProgress !== null ? (
@@ -568,8 +630,9 @@ export default function RainfallMapInner({
           </div>
         )}
 
-        {/* Background refetch: thin bar at top of map */}
-        {!isLoading && isFetching && (downloadProgress !== null || bytesReceived !== null) && (
+        {/* Background refetch: thin bar at top of map — the download runs
+            behind a live view instead of blocking it. */}
+        {!blockingLoad && fullIsFetching && (downloadProgress !== null || bytesReceived !== null) && (
           <div className="absolute top-0 left-0 right-0 z-10 h-1 bg-muted/60 overflow-hidden">
             {downloadProgress !== null ? (
               <div
@@ -583,21 +646,21 @@ export default function RainfallMapInner({
         )}
 
         {/* Full-screen error overlay ONLY when we have no data to show
-            (initial fetch failed and there's no cache fallback). When we
+            (cold visit whose fetch failed and no usable cache seed). When we
             already have a rendered grid — i.e. the background refetch
             failed — we render a small pill instead so the map stays
             interactive instead of being trapped behind a blocking modal. */}
-        {error && !data && (
-          <MapErrorOverlay onRetry={() => refetch()} />
+        {blockingError && (
+          <MapErrorOverlay onRetry={() => void fullRefetch()} />
         )}
 
         {/* Stale-data indicator: previous fetch failed, current data is
             still on screen. */}
-        {error && data && (
+        {staleError && (
           <StaleErrorPill
-            onRetry={() => refetch()}
-            retryDisabled={isFetching}
-            retrySpinning={isFetching}
+            onRetry={() => void fullRefetch()}
+            retryDisabled={fullIsFetching}
+            retrySpinning={fullIsFetching}
           />
         )}
 
@@ -607,38 +670,146 @@ export default function RainfallMapInner({
           minZoom={minZoom}
           maxZoom={17}
           dark={basemapIsDark}
-          interactive={!!data && !isLoading}
+          interactive={!!fullData}
           ariaLabel={t('nowcast.mapLabel')}
           marker={userLocation ? [userLocation.longitude, userLocation.latitude] : undefined}
+          inspectMarker={inspectAnchor ? [inspectAnchor.lon, inspectAnchor.lat] : undefined}
+          inspectCallout={
+            inspectAnchor && inspection ? (
+              <RainInspectCallout inspection={inspection} onClose={closeInspect} />
+            ) : null
+          }
           rainfall={rainfallGeoJson}
           onMap={handleMapRef}
+          onMapClick={handleMapClick}
         />
 
-        {!isLoading && (
+        {!blockingLoad && (
           <MapLegend
             title={t('nowcast.legend')}
             bands={RAINFALL_BANDS.map(({ color, label }) => ({ color, label }))}
           />
         )}
 
-        {/* No-rain chip: valid data arrived but nothing is drawn — either the
-            whole payload is dry (grid null) or every cell in the active step
-            is under the 0.2 mm trace floor (empty feature collection). Without
-            this, both cases render as a bare basemap that is impossible to
-            tell apart from a fetch failure. Non-blocking, same pattern as the
-            MSC map's no-precipitation chip. */}
-        {!isLoading && data && !error && (!grid || rainfallGeoJson?.features.length === 0) && (
-          <div
-            role="status"
-            aria-live="polite"
-            data-testid="no-rain-chip"
-            className="absolute bottom-4 left-4 z-400 flex items-center gap-2 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs text-muted-foreground"
-          >
-            <CloudRain className="w-3.5 h-3.5 shrink-0" />
-            <span>{grid ? t('nowcast.traceOnly') : t('nowcast.noRainDetected')}</span>
+        {/* Bottom-left stack: the floating timeline panel + status chips.
+            pointer-events-none lets empty margins pass taps to the map; the
+            panel opts back in (NowcastTimelineBar). bottom-13 clears the
+            collapsed legend pill on phone widths where the full-size panel
+            would overlap it; sm+ has the width to hug the corner. The chip
+            renders above the panel in the same stack so the two never fight
+            for the corner. */}
+        {(showNoRainChip || stepCount > 0) && (
+          <div className="absolute bottom-13 sm:bottom-4 left-4 right-4 z-600 flex flex-col items-start gap-2 pointer-events-none">
+            {showNoRainChip && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="no-rain-chip"
+                className="flex items-center gap-2 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs text-muted-foreground"
+              >
+                <CloudRain className="w-3.5 h-3.5 shrink-0" />
+                <span>{grid ? t('nowcast.traceOnly') : t('nowcast.noRainDetected')}</span>
+              </div>
+            )}
+            {stepCount > 0 && (
+              <NowcastTimelineBar
+                stepTimes={stepTimes}
+                activeStepIndex={activeStepIndex}
+                isPlaying={isPlaying}
+                onTogglePlay={() => setIsPlaying(!isPlaying)}
+                onSelectStep={selectStep}
+              />
+            )}
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Tap-to-inspect readout chip. Answers the question HK users actually
+ * ask — "is it raining in Sha Tin / when does it start THERE?" — instead
+ * of leaving only the territory-wide color bands: one line of
+ * "district · rate · verdict", opened by tapping the map and auto-opened
+ * on the user's own cell when the first grid lands.
+ *
+ * Placement: this chip is the CONTENT of the MapLibre popup anchored above
+ * the inspect dot (MapLibreMap's inspectMarker/inspectCallout pair) — it
+ * travels with the tapped position, and a new tap re-anchors it. The
+ * inspection itself is computed in RainfallMapInner so the same object
+ * gates the marker. The visible text is deliberately NOT a live region (a
+ * minute-by-minute countdown would re-announce forever); a sr-only
+ * role="status" twin carries only verdict-stable content, mirroring
+ * RainStartStrip.
+ */
+function RainInspectCallout({ inspection, onClose }: {
+  inspection: RainCellInspection;
+  onClose: () => void;
+}) {
+  const { t } = useLanguage();
+
+  const { district, rateMmPerHour, verdict } = inspection;
+  const rate = formatString(t('nowcast.inspectRate'), rateMmPerHour.toFixed(1));
+
+  let verdictText: string | null = null;
+  let srStatus: string;
+  if (verdict?.status === 'raining-now') {
+    verdictText = t('rainstart.now');
+    srStatus = verdictText;
+  } else if (verdict?.status === 'rain-expected') {
+    verdictText = formatString(t('rainstart.inMinutes'), verdict.startsInMinutes ?? 0);
+    srStatus = t('nowcast.inspectRainExpectedSr');
+  } else if (verdict) {
+    // no-rain, scoped to the grid's own (≈2 h) horizon, not a vague "soon".
+    verdictText = formatString(
+      t('nowcast.inspectNoRain'),
+      formatString(t('rainstart.horizon'), verdict.horizonHours),
+    );
+    srStatus = verdictText;
+  } else {
+    // Stale grid (every window closed): rate only, no time claim.
+    srStatus = '';
+  }
+
+  const srText = [district, rate, srStatus].filter(Boolean).join(', ');
+
+  return (
+    <div
+      data-testid="rain-inspect"
+      className="flex items-center gap-1.5 text-xs bg-background/90 border border-border/60 rounded-md px-2.5 py-1.5 backdrop-blur-xs shadow-xs"
+    >
+      {verdict?.status === 'raining-now' ? (
+        <Umbrella className="w-3.5 h-3.5 shrink-0 text-weather-rain" aria-hidden="true" />
+      ) : (
+        <CloudRain className="w-3.5 h-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      )}
+      {/* Two stacked lines that answer the two questions in order — "where /
+          how heavy" on line one, "when" on line two — instead of one run-on
+          strip that mid-word-wraps wherever the 320px bubble happens to cut.
+          min-w-0 lets this middle flex child shrink; line one is nowrap (a
+          district · rate pair never wraps), the verdict line may wrap. */}
+      <span className="min-w-0 leading-snug text-foreground/90">
+        <span className="block whitespace-nowrap">
+          {district && <span className="font-semibold">{district}</span>}
+          {district && <span className="text-muted-foreground/60"> · </span>}
+          {rate}
+        </span>
+        {verdictText && <span className="block">{verdictText}</span>}
+      </span>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label={t('nowcast.inspectClose')}
+        title={t('nowcast.inspectClose')}
+        className="ml-0.5 inline-flex shrink-0 items-center justify-center min-h-11 min-w-11 p-1 -m-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        <X className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
+      {/* Verdict-stable twin for screen readers (see component comment). */}
+      <span role="status" className="sr-only">
+        {srText}
+      </span>
     </div>
   );
 }

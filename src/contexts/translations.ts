@@ -277,19 +277,17 @@ export const translations: Record<Language, Record<string, string>> = {
     // Nowcast Map
     'nowcast.title': 'Rain Cloud Nowcast',
     'nowcast.subtitle': 'Is the rain coming in the next hour? Shall I stay or shall I leave?',
-    'nowcast.load': 'Load Map (~2.7MB)',
     'nowcast.downloading': 'Downloading nowcast data...',
     'nowcast.error': 'Could not load gridded rainfall data.',
-    'nowcast.view': 'View Rainfall Map',
-    'nowcast.desc': 'See if rain is coming within 2 hours.',
     'nowcast.legend': 'Rainfall (mm)',
+    'nowcast.legendShow': 'Show legend: {0}',
+    'nowcast.legendHide': 'Hide legend: {0}',
     'nowcast.updated': 'Updated: {0}',
     'nowcast.mapLabel': 'Gridded rainfall nowcast map',
     'nowcast.play': 'Play timeline',
     'nowcast.pause': 'Pause timeline',
     'nowcast.slider': 'Rainfall timeline',
     'nowcast.stayOrGo': 'STAY OR GO',
-    'nowcast.forecastStep': 'Forecast Step',
     'nowcast.switchBasemap': 'Switch basemap (current: {0})',
     'nowcast.refreshNowcast': 'Refresh gridded nowcast',
     'nowcast.loadFailed': 'Failed to load data',
@@ -305,6 +303,12 @@ export const translations: Record<Language, Record<string, string>> = {
     // 0.2 mm trace floor. Distinguishes "no rain" from a fetch failure.
     'nowcast.noRainDetected': 'No rain detected right now',
     'nowcast.traceOnly': 'Only trace rain (< 0.2 mm) — too light to show',
+    // Tap-to-inspect readout chip: rate + verdict for the tapped cell.
+    // Verdict phrasing reuses rainstart.*; these carry what it lacks.
+    'nowcast.inspectRate': '{0} mm/h',
+    'nowcast.inspectNoRain': 'No rain in the {0}',
+    'nowcast.inspectRainExpectedSr': 'rain expected',
+    'nowcast.inspectClose': 'Close rainfall readout',
 
     // MSC (Vancouver) nowcast — GeoMet WMS. Step controls / loading / error
     // states reuse nowcast.*; these keys are MSC-specific (D-006).
@@ -668,19 +672,17 @@ export const translations: Record<Language, Record<string, string>> = {
     // Nowcast Map
     'nowcast.title': '雨雲即時預報',
     'nowcast.subtitle': '未來一小時會下雨嗎？我該留下還是離開？',
-    'nowcast.load': '載入地圖 (~2.7MB)',
     'nowcast.downloading': '正在下載雨量預報數據...',
     'nowcast.error': '無法載入雨量預報數據。',
-    'nowcast.view': '查看降雨地圖',
-    'nowcast.desc': '即時掌握未來兩小時雨區動向。',
     'nowcast.legend': '降雨量 (毫米)',
+    'nowcast.legendShow': '顯示圖例：{0}',
+    'nowcast.legendHide': '隱藏圖例：{0}',
     'nowcast.updated': '更新時間: {0}',
     'nowcast.mapLabel': '網格雨量預報地圖',
     'nowcast.play': '播放時間線',
     'nowcast.pause': '暫停時間線',
     'nowcast.slider': '雨量時間線',
     'nowcast.stayOrGo': '留或走',
-    'nowcast.forecastStep': '預報時段',
     'nowcast.switchBasemap': '切換地圖底圖（目前：{0}）',
     'nowcast.refreshNowcast': '刷新雨量預報',
     'nowcast.loadFailed': '載入資料失敗',
@@ -694,6 +696,12 @@ export const translations: Record<Language, Record<string, string>> = {
     // 用於區分「沒有雨水」與「載入失敗」。
     'nowcast.noRainDetected': '現時沒有偵測到雨水',
     'nowcast.traceOnly': '只有微量雨水（低於 0.2 毫米），太輕未能顯示',
+    // Tap-to-inspect readout chip: rate + verdict for the tapped cell.
+    // Verdict phrasing reuses rainstart.*; these carry what it lacks.
+    'nowcast.inspectRate': '{0} 毫米/小時',
+    'nowcast.inspectNoRain': '{0}內預計無雨',
+    'nowcast.inspectRainExpectedSr': '預計有雨',
+    'nowcast.inspectClose': '關閉雨量讀數',
 
     // MSC（溫哥華）預報 — GeoMet WMS。步驟控制／載入／錯誤狀態沿用 nowcast.*，以下為 MSC 專用鍵（D-006）。
     'msc.legendTitle': '降水強度',

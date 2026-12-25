@@ -617,6 +617,9 @@ const Index = () => {
                           {useMSCNowcast ? (
                             <MSCRainfallMap mount={mapArmed} userLocation={{ latitude: selectedCity.latitude, longitude: selectedCity.longitude }} />
                           ) : (
+                            // No prompt, no scope toggle: the slide auto-loads the
+                            // sparse full-domain nowcast (cache-backed), one
+                            // unified view (see RainfallMapInner).
                             <RainfallMap mount={mapArmed} userLocation={{ latitude: selectedCity.latitude, longitude: selectedCity.longitude }} />
                           )}
                         </Suspense>

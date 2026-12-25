@@ -1,5 +1,5 @@
-import { lazy, Suspense, useState, useEffect, useMemo, useRef } from 'react';
-import { CloudRain, RefreshCw } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useMapMountGate } from '@/hooks/useMapMountGate';
 import { readNowcastCache } from '@/lib/nowcastCache';
@@ -24,40 +24,38 @@ const LoadingShell = () => {
 };
 
 /** `mount` (default true) is Index's mobile-deck gate: while false the card,
- *  header and "Load Map" prompt render as usual and only RainfallMapInner
- *  waits. See useMapMountGate for the desktop viewport gate. */
+ *  header and placeholder render as usual and only RainfallMapInner waits.
+ *  See useMapMountGate for the desktop viewport gate.
+ *
+ *  There is NO "Load Map" prompt (user decision 2026-12-25): the map
+ *  auto-loads, mirroring the MSC map. The old prompt gated a ~2.7 MB raw
+ *  CSV; the function now streams only value>0 rows (KB-sized when dry), the
+ *  15-min localStorage cache makes repeat opens instant, the HEAD probe
+ *  skips unchanged downloads, and a failed refresh degrades to the stale
+ *  pill over the seeded (bounded-stale) snapshot instead of a blocking
+ *  error. */
 export const RainfallMap = ({ userLocation, mount = true }: { userLocation?: UserLocation; mount?: boolean }) => {
-  // Sync cache read at mount: when the 15-min localStorage cache is fresh we
-  // skip the "Load Map" prompt entirely and hand the cached sparse rows
-  // straight to RainfallMapInner so the first render shows the parsed grid
-  // with no network round-trip. Cache read is synchronous and ~50-100 ms at
-  // worst (v3 reads small rain-only rows — no 58k-line CSV re-parse),
-  // acceptable for a one-time mount cost.
-  const initialNowcast = useMemo(() => readNowcastCache(), []);
-  const [isLoaded, setIsLoaded] = useState(initialNowcast !== null);
   const { t } = useLanguage();
+  // Sync cache read at mount: hand the sparse rows straight to
+  // RainfallMapInner as React Query initialData so a fresh (≤15-min) cache
+  // paints the parsed grid with no network round-trip, and an expired one
+  // still seeds real data (allowStale) so a failed refresh degrades to the
+  // stale pill instead of a blocking error overlay. Cache read is
+  // synchronous and ~50-100 ms at worst (v3 reads small rain-only rows — no
+  // 58k-line CSV re-parse), acceptable for a one-time mount cost.
+  const initialNowcast = useMemo(() => readNowcastCache({ allowStale: true }), []);
 
-  // Preload the lazy chunk in parallel with the React tree render when we
-  // already know the user wants the map (fresh cache hit). By the time
-  // Suspense mounts the inner, the chunk is usually already in memory and
-  // the LoadingShell fallback never paints.
+  // Preload the lazy chunk in parallel with the React tree render: by the
+  // time the mount gate opens the gate onto Suspense, the chunk is usually
+  // already in memory and the LoadingShell fallback never paints.
   useEffect(() => {
-    if (initialNowcast) {
-      void import('./RainfallMapInner');
-    }
-  }, [initialNowcast]);
+    void import('./RainfallMapInner');
+  }, []);
 
-  // Read `isLoaded` as "the user wants the map" and `ready` as "its slot is
-  // worth a WebGL context now": the chunk warm-up above still runs on a
-  // fresh cache, so the gate opens onto a loaded chunk.
+  // Read `ready` as "the map's slot is worth a WebGL context now" (deck
+  // approach on mobile, viewport proximity on desktop).
   const areaRef = useRef<HTMLDivElement>(null);
-  const gate = useMapMountGate(mount, areaRef);
-  // A "Load Map" tap is an explicit request and must never be answered with
-  // the empty placeholder. Keyboard and screen-reader navigation can activate
-  // the button on the off-screen slide before any deck transition opened the
-  // gate.
-  const [requested, setRequested] = useState(false);
-  const ready = gate || requested;
+  const ready = useMapMountGate(mount, areaRef);
 
   return (
     <div className="editorial-card overflow-hidden">
@@ -66,36 +64,22 @@ export const RainfallMap = ({ userLocation, mount = true }: { userLocation?: Use
         <span className="kicker text-muted-foreground/60">{t('nowcast.stayOrGo')}</span>
       </div>
 
+      {/* The shell never applies no-swipe itself: Swiper's noSwipingSelector
+          matches ANCESTORS, so a shell-level class would defeat the inner's
+          deliberate swipeable-during-load window (the live inner applies
+          no-swipe itself once there is a map to touch). */}
       <div
         ref={areaRef}
-        className={`rainfall-map-area relative h-[min(70vh,800px)] min-h-[400px] w-full bg-muted/20${isLoaded ? ' no-swipe' : ''}`}
+        className="rainfall-map-area relative h-[min(70vh,800px)] min-h-[400px] w-full bg-muted/20"
       >
-        {!isLoaded ? (
-          <div className="absolute inset-0 z-1000 flex flex-col items-center justify-center bg-background/85 pointer-events-none">
-            <CloudRain className="w-12 h-12 text-primary mb-4 opacity-80" />
-            <h3 className="text-xl font-semibold mb-2">{t('nowcast.view')}</h3>
-            <p className="text-muted-foreground mb-6 text-center max-w-lg">
-              {t('nowcast.desc')}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setIsLoaded(true);
-                setRequested(true);
-              }}
-              className="px-6 py-2.5 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors shadow-xs font-medium pointer-events-auto"
-            >
-              {t('nowcast.load')}
-            </button>
-          </div>
-        ) : !ready ? (
-          <div className="absolute inset-0 bg-muted/20" aria-hidden="true" />
-        ) : (
+        {ready ? (
           <ChunkErrorBoundary logLabel="RainfallMap chunk load failed">
             <Suspense fallback={<LoadingShell />}>
               <RainfallMapInner userLocation={userLocation} initialNowcast={initialNowcast} />
             </Suspense>
           </ChunkErrorBoundary>
+        ) : (
+          <div className="absolute inset-0 bg-muted/20" aria-hidden="true" />
         )}
       </div>
     </div>

@@ -12,7 +12,7 @@ import { SpeedInsights } from "@vercel/speed-insights/react";
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
 import { TIMING } from "@/lib/constants";
-import { persister, PERSIST_SCHEMA_VERSION } from "@/lib/queryPersistence";
+import { persister, PERSIST_SCHEMA_VERSION, isGridQueryKey } from "@/lib/queryPersistence";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -62,7 +62,12 @@ persistQueryClient({
     // failure, so we want the persister to survive the same transition).
     // Skips genuinely-empty states: idle, pending, and hard errors
     // with no prior data.
-    shouldDehydrateQuery: (query) => query.state.data != null,
+    //
+    // Grid queries are excluded — their RainGrid typed arrays don't survive
+    // the JSON round-trip (see isGridQueryKey); the nowcast's own rows-based
+    // localStorage layer covers cold-start remounts instead.
+    shouldDehydrateQuery: (query) =>
+      !isGridQueryKey(query.queryKey) && query.state.data != null,
   },
 });
 
