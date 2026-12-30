@@ -7,9 +7,18 @@ allowBuilds:
   sharp: true
 overrides:
   fast-uri: ^3.1.6
-  # GHSA on glob (patched >=14.0.2): workbox-build 7.4.1 pins ^11.0.1, no
-  # upstream fix path — override scoped to workbox-build only.
-  workbox-build>glob: ^14.0.2
+  # node-tar GHSAs (patched >=8.0.0, incl. GHSA-mhqm-9wj8-w7r4): @capacitor/cli
+  # 8.x pins ^7.5.3, no upstream fix path — override scoped to it; revisit on
+  # a Capacitor 9 upgrade.
+  "@capacitor/cli>tar": ^8.0.0
+  # css-what + domutils GHSAs (patched css-what >=8.1.0 / domutils >=4.1.0):
+  # node-html-parser 5.x pins css-select ^4.2.1 — bump to css-select 7, which
+  # ships the patched deps. ESM-only; OK under Node 24 require(esm).
+  node-html-parser>css-select: ^7.0.0
+  # GHSAs on glob (patched >=14.0.6, incl. GHSA-qxr8-q827-836c):
+  # workbox-build 7.4.1 pins ^11.0.1, no upstream fix path — override scoped
+  # to workbox-build only.
+  workbox-build>glob: ^14.0.6
   # GHSA-w5hq-g745-h8pq on uuid (patched >=11.1.1): xcode pins ^7.0.3, no
   # upstream fix path — override scoped to xcode only.
   xcode>uuid: ^11.1.1
