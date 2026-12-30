@@ -3,9 +3,10 @@ allowBuilds:
   esbuild: true
 overrides:
   fast-uri: ^3.1.6
-  # GHSA on glob (patched >=14.0.2): workbox-build 7.4.1 pins ^11.0.1, no
-  # upstream fix path — override scoped to workbox-build only.
-  workbox-build>glob: ^14.0.2
+  # GHSAs on glob (patched >=14.0.6, incl. GHSA-qxr8-q827-836c):
+  # workbox-build 7.4.1 pins ^11.0.1, no upstream fix path — override scoped
+  # to workbox-build only.
+  workbox-build>glob: ^14.0.6
 minimumReleaseAgeExclude:
   - esbuild@0.24.3
   - vite@6.4.2 || 6.4.3 || 7.3.8
